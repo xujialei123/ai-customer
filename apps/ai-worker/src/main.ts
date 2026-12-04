@@ -3,6 +3,7 @@
  * 第一期先做知识到期下线；完整队列消费仍未接上，不创建发送任务。
  */
 import { createServer } from "node:http";
+import { createAppLogger } from "@aic/logger";
 import { PrismaClient } from "@prisma/client";
 import { assertProductionEnv, loadDotEnv, loadEnv } from "../../api/src/config/env";
 import { expireKnowledgeVersions } from "../../api/src/knowledge/expire";
@@ -10,6 +11,7 @@ import { expireKnowledgeVersions } from "../../api/src/knowledge/expire";
 loadDotEnv();
 const env = loadEnv();
 assertProductionEnv(env);
+const log = createAppLogger({ service: "ai-worker", level: env.logLevel, logDir: env.logDir });
 
 const prisma = new PrismaClient();
 const port = Number(process.env.AI_WORKER_PORT ?? 3921);
@@ -20,10 +22,13 @@ async function tick() {
     const result = await expireKnowledgeVersions(prisma);
     lastExpire = { ...result, at: new Date().toISOString() };
     if (result.expired_versions > 0) {
-      console.log(`知识到期下线 ${result.expired_versions} 个版本，片段 ${result.chunks_disabled}`);
+      log.info(
+        { expired_versions: result.expired_versions, chunks_disabled: result.chunks_disabled },
+        "知识到期下线",
+      );
     }
   } catch (error) {
-    console.error("知识到期任务失败", error instanceof Error ? error.message : error);
+    log.error({ err: error instanceof Error ? error : new Error(String(error)) }, "知识到期任务失败");
   }
 }
 
@@ -45,5 +50,5 @@ createServer((_request, response) => {
     }),
   );
 }).listen(port, () => {
-  console.log(`AI worker 已监听 ${port}，每分钟检查知识有效期`);
+  log.info({ port }, "AI worker 已监听，每分钟检查知识有效期");
 });

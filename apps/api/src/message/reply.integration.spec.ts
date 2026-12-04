@@ -58,6 +58,12 @@ test("未接管不能发送，接管后同一幂等键只生成一条待发送",
     assert.equal(first.delivery_status, "pending");
     const stored = await prisma.message.findUnique({ where: { id: first.id } });
     assert.notEqual(stored?.deliveryStatus, "sent");
+    const task = await prisma.rpaTask.findFirst({ where: { messageId: first.id } });
+    assert.ok(task);
+    const payload = task.payload as { nickname?: string; platform_code?: string; text?: string };
+    assert.equal(payload.nickname, "AXw710416874");
+    assert.equal(payload.platform_code, "meituan");
+    assert.equal(payload.text, "还在洗");
   } finally {
     await prisma.rpaTask.deleteMany({ where: { platformAccountId: account.id } });
     await prisma.message.deleteMany({ where: { platformAccountId: account.id } });

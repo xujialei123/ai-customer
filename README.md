@@ -7,15 +7,15 @@
 ## 本地启动
 
 1. 安装 Node ≥ 22、pnpm 10、Docker Desktop。
-2. 复制 `.env.example` 为 `.env`，按需填写。密钥和企微 Webhook 只放本机，不进仓库。
-3. 在仓库根目录执行：
+2. 一键安装（生成 `.env`、起库、迁移、编译共享包；加 `--seed` 写管理员）：
 
 ```bash
-pnpm install
-pnpm db:migrate
-pnpm db:seed
+pnpm install:local
+# 或：node scripts/install.mjs --seed
 pnpm dev
 ```
+
+也可手动：复制 `.env.example` 为 `.env` → `pnpm install` → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`。密钥和企微 Webhook 只放本机，不进仓库。
 
 `pnpm dev` 会尝试打开 Docker Desktop，拉起 PostgreSQL 与 Redis，再启动 API（3000）、管理端（5173）、AI（3921）、报表（3922）和边端（3920）。
 
@@ -41,4 +41,4 @@ pnpm dev
 
 ## 生产
 
-见 `docs/deploy/生产部署.md`。生产缺必填环境变量时进程拒绝启动。
+完整步骤见 [docs/deploy/完整部署流程.md](docs/deploy/完整部署流程.md)。上线核对见 [docs/deploy/生产部署.md](docs/deploy/生产部署.md)。生产缺必填环境变量时进程拒绝启动。

@@ -18,7 +18,9 @@ export function wecomNoticeBody(input: {
   const lines = ["客服升级人工", `平台：${input.platform}`, `原因：${input.reason}`, `客户：${initial}*`, `摘要：${summary}`];
   const base = input.workspaceBase?.trim().replace(/\/$/, "");
   if (base && input.conversationId) {
-    lines.push(`工作台：${base}/conversations/${input.conversationId}`);
+    // 企微 markdown 用 [文字](url) 才会显示成可点链接；不带登录令牌。
+    const href = `${base}/workspace?conversation=${input.conversationId}`;
+    lines.push(`[打开工作台接管回复](${href})`);
   }
   return lines.join("\n");
 }

@@ -224,13 +224,12 @@ export class RpaService {
   /**
    * 只返回这台边端已经持有租约的任务。
    * 不把另一台机器没确认的任务改派过来。
-   * 白名单自测开闸时 auto_send 为 true，边端才可以点发送。
+   * 人工出站始终可拉；AI 出站仅当白名单自测 auto_send 开闸。
    */
   async pull(token: string) {
     const worker = await this.requireWorker(token);
     const autoSend = await this.autoSendForBrand(worker.brandId);
     if (!worker.sendTasksAccepted) return { tasks: [], send_tasks: "upgrade_required", auto_send: autoSend };
-    if (!autoSend) return { tasks: [], send_tasks: "accepted", auto_send: false };
     const now = new Date();
     const leases = await this.prisma.accountSessionLease.findMany({
       where: { workerId: worker.id, leaseExpiresAt: { gt: now } },
@@ -248,11 +247,16 @@ export class RpaService {
           { status: "leased", workerId: worker.id },
         ],
       },
+      include: { message: { select: { senderType: true } } },
       orderBy: { createdAt: "asc" },
-      take: 5,
+      take: 10,
     });
     const visible = [];
     for (const task of tasks) {
+      const senderType = task.message?.senderType ?? null;
+      const humanOutbound = senderType === "human";
+      // AI / 系统模板仍受 AUTO_SEND 闸门；人工工作台回复不受此限。
+      if (!humanOutbound && !autoSend) continue;
       let maySend = false;
       if (task.messageId) {
         const action = await applyClaim(this.prisma, task.messageId, now);
@@ -277,6 +281,7 @@ export class RpaService {
         may_send: maySend,
         payload: task.payload,
       });
+      if (visible.length >= 5) break;
     }
     return { tasks: visible, send_tasks: "accepted", auto_send: autoSend };
   }

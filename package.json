@@ -6,13 +6,14 @@
     "node": ">=22"
   },
   "scripts": {
-    "build:packages": "pnpm --filter @aic/contracts build && pnpm --filter @aic/metrics build",
+    "build:packages": "pnpm --filter @aic/contracts build && pnpm --filter @aic/metrics build && pnpm --filter @aic/logger build",
     "typecheck": "pnpm build:packages && pnpm -r --filter \"./apps/**\" typecheck",
     "test": "pnpm build:packages && tsx --test packages/contracts/src/phone.spec.ts packages/contracts/src/order-query.spec.ts packages/contracts/src/message-dedup.spec.ts packages/contracts/src/ai-reply.spec.ts packages/contracts/src/suggest-turn.spec.ts packages/contracts/src/handover-words.spec.ts packages/contracts/src/notify.spec.ts packages/contracts/src/presence.spec.ts packages/metrics/src/daily.spec.ts packages/metrics/src/agent.spec.ts packages/contracts/src/rpa.spec.ts apps/api/src/config/env.spec.ts apps/api/src/org/store-import.spec.ts apps/api/src/channel/product-import.spec.ts apps/api/src/knowledge/knowledge-import.spec.ts apps/api/src/knowledge/knowledge-search.spec.ts apps/api/src/message/ingress.integration.spec.ts apps/api/src/message/reply.integration.spec.ts apps/api/src/notify/notify.integration.spec.ts apps/api/src/incident/incident.integration.spec.ts apps/api/src/rpa/rpa.integration.spec.ts apps/rpa-worker/src/lock.spec.ts apps/rpa-worker/src/browser/launch-chrome.spec.ts apps/rpa-worker/src/adapters/meituan/transcript.spec.ts apps/rpa-worker/src/adapters/douyin/transcript.spec.ts apps/rpa-worker/src/read-pages.spec.ts",
     "backup:db": "node scripts/backup-postgres.mjs",
     "dev": "node scripts/dev-all.mjs",
     "dev:api": "pnpm --filter @aic/api dev",
     "dev:web": "pnpm --filter @aic/admin-web dev",
+    "install:local": "node scripts/install.mjs",
     "db:generate": "prisma generate --schema database/prisma/schema.prisma",
     "db:migrate": "prisma migrate deploy --schema database/prisma/schema.prisma",
     "db:seed": "pnpm --filter @aic/api seed"

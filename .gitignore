@@ -11,3 +11,5 @@ apps/*/.tsbuildinfo
 packages/*/.tsbuildinfo
 .prisma/
 backups/
+logs/*
+!logs/.gitkeep

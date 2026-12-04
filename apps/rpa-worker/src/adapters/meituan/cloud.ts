@@ -196,7 +196,7 @@ export async function postProbeReport(input: {
   return response.ok;
 }
 
-/** 拉取本机租约下的发送任务。云端未开闸时返回空列表。 */
+/** 拉取本机租约下的发送任务。人工任务始终可能返回；AI 任务受云端 auto_send 约束。 */
 export async function pullSendTasks(input: {
   apiBase: string;
   token: string;

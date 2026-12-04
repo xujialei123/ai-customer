@@ -19,14 +19,19 @@
     <el-dialog v-model="open" title="登记平台账号" width="460px">
       <el-form label-width="90px">
         <el-form-item label="平台">
-          <el-select v-model="form.platform_code" style="width: 100%">
-            <el-option
+          <div class="chip-row">
+            <button
               v-for="p in platforms"
               :key="p.code"
-              :label="p.source === 'recorded' ? `${p.name}（录制）` : p.name"
-              :value="p.code"
-            />
-          </el-select>
+              type="button"
+              class="chip"
+              :class="{ active: form.platform_code === p.code }"
+              @click="form.platform_code = p.code"
+            >
+              {{ p.source === "recorded" ? `${p.name}（录制）` : p.name }}
+            </button>
+          </div>
+          <p v-if="platforms.length === 0" class="hint">暂无平台配置，请先到「平台录制」新增，或使用内置平台种子数据。</p>
         </el-form-item>
         <el-form-item label="显示名"><el-input v-model="form.name" /></el-form-item>
         <el-form-item label="平台标识"><el-input v-model="form.external_account" /></el-form-item>
@@ -81,3 +86,29 @@ async function create(): Promise<void> {
 
 onMounted(load);
 </script>
+
+<style scoped>
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  border: 1px solid var(--border, #d0d5dd);
+  background: #fff;
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.chip.active {
+  border-color: var(--el-color-primary, #409eff);
+  color: var(--el-color-primary, #409eff);
+  background: var(--el-color-primary-light-9, #ecf5ff);
+}
+.hint {
+  margin: 8px 0 0;
+  color: #667085;
+  font-size: 13px;
+}
+</style>

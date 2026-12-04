@@ -49,7 +49,10 @@ export const router = createRouter({
 
 router.beforeEach(async (to) => {
   if (to.path === "/login") return true;
-  if (!accessToken()) return "/login";
+  if (!accessToken()) {
+    // 保留企微深链等目标地址，登录后回跳。
+    return { path: "/login", query: { next: to.fullPath } };
+  }
   const permission = to.meta.permission as string | undefined;
   if (!permission) return true;
   const { useSession } = await import("./session");
@@ -60,7 +63,7 @@ router.beforeEach(async (to) => {
     // /me 401 等登录失效：清会话并回登录页，避免导航未捕获异常卡死。
     clearSession();
     session.reset();
-    return "/login";
+    return { path: "/login", query: { next: to.fullPath } };
   }
   if (!session.permissions.includes(permission)) return "/forbidden";
   return true;

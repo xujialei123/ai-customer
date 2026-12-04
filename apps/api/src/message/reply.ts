@@ -238,7 +238,7 @@ export async function createHumanReply(
   }
   const current = await db.conversation.findFirst({
     where: { id: input.conversationId, brandId: input.brandId },
-    include: { account: { include: { platform: true } } },
+    include: { account: { include: { platform: true } }, customer: true },
   });
   if (!current) throw new ApiException(HttpStatus.NOT_FOUND, "not_found", "会话不存在");
   const block = replyBlockReason({
@@ -250,6 +250,8 @@ export async function createHumanReply(
   if (block) throw new ApiException(HttpStatus.CONFLICT, blockCode(block), block);
 
   const now = new Date();
+  const nickname = current.customer.displayName.trim();
+  const platformCode = current.account.platform.code;
   try {
     const message = await db.$transaction(async (tx) => {
       const fresh = await tx.conversation.update({
@@ -270,7 +272,7 @@ export async function createHumanReply(
           contentNormalized: normalizeMessageText(input.text),
           seq: fresh.lastSeq,
           dedupFingerprint: messageFingerprint({
-            platformCode: current.account.platform.code,
+            platformCode,
             conversationKey: current.platformConversationKey,
             direction: "out",
             senderType: "human",
@@ -282,12 +284,18 @@ export async function createHumanReply(
           expiresAt: new Date(now.getTime() + HUMAN_REPLY_TTL_MS),
         },
       });
+      // 人工出站不受 AUTO_SEND 闸门限制；边端按昵称打开会话后点发送。
       await tx.rpaTask.create({
         data: {
           platformAccountId: current.platformAccountId,
           messageId: created.id,
           taskType: "send",
-          payload: { text: input.text },
+          payload: {
+            text: input.text,
+            nickname,
+            platform_code: platformCode,
+            conversation_id: current.id,
+          },
           idempotencyKey: input.idempotencyKey,
           status: "pending",
         },

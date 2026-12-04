@@ -24,15 +24,23 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { api, saveSession } from "../api";
 
 const router = useRouter();
+const route = useRoute();
 const email = ref("");
 const password = ref("");
 const loading = ref(false);
 const healthText = ref("正在检查");
+
+/** 只允许站内相对路径，避免开放重定向。 */
+function nextPath(): string {
+  const raw = typeof route.query.next === "string" ? route.query.next : "";
+  if (raw.startsWith("/") && !raw.startsWith("//")) return raw;
+  return "/dashboard";
+}
 
 onMounted(async () => {
   try {
@@ -51,7 +59,7 @@ async function submit(): Promise<void> {
       body: JSON.stringify({ email: email.value, password: password.value }),
     });
     saveSession(result.access_token, result.refresh_token);
-    await router.push("/dashboard");
+    await router.push(nextPath());
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "登录失败");
   } finally {

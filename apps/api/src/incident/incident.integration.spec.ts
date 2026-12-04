@@ -352,7 +352,7 @@ test("满 2 小时没有人工回复开一张单，满 8 小时升为严重", as
     assert.equal(opened, 1);
     assert.equal(calls.length, 1);
     assert.match(calls[0] ?? "", /超过 2 小时/);
-    assert.match(calls[0] ?? "", new RegExp(`/conversations/${conversationId}`));
+    assert.match(calls[0] ?? "", new RegExp(`\\[打开工作台接管回复\\]\\(.*/workspace\\?conversation=${conversationId}\\)`));
     const row = await prisma.incident.findFirst({ where: { resourceId: conversationId, incidentType: "takeover_timeout" } });
     assert.equal(row?.severity, "high");
     const again = await scanUnrepliedIncidents(prisma, {

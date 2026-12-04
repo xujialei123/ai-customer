@@ -29,12 +29,15 @@
         <div class="messages">
           <p v-if="messages.length === 0" class="empty">没有记录</p>
           <div v-for="item in messages" :key="item.id" class="bubble" :class="item.direction">
-            <span class="who">{{ senderName(item.sender_type) }}</span>
+            <span class="who">
+              <time v-if="item.received_at" class="when">{{ formatMessageTime(item.received_at) }}</time>
+              {{ senderName(item.sender_type) }}
+            </span>
             <p>{{ item.content_text || "（无文字）" }}</p>
             <span v-if="item.direction === 'out'" class="status">{{ deliveryName(item.delivery_status) }}</span>
           </div>
         </div>
-        <p v-if="detail?.suggestion?.suggestion_text" class="suggestion">
+        <p v-if="detail?.service_mode === 'ai' && detail?.suggestion?.suggestion_text" class="suggestion">
           {{ detail.suggestion.status === "handover" ? "需人工确认" : "建议" }}：{{ detail.suggestion.suggestion_text }}
           这句只在工作台显示，不会发到美团或抖音。
           <span v-if="detail.suggestion.would_auto_send">若以后打开自动发送，这句会被准备发出，现在不会。</span>
@@ -43,14 +46,14 @@
           <span v-else-if="detail.suggestion.adopted === false">已记为不采用。</span>
           <span v-if="detail.suggestion.price_flagged">已标记报价有误。</span>
         </p>
-        <div v-if="detail?.suggestion && canReply" class="suggestion-actions">
+        <div v-if="detail?.service_mode === 'ai' && detail?.suggestion && canReply" class="suggestion-actions">
           <el-button size="small" @click="reviewSuggestion(true, false)">会采用</el-button>
           <el-button size="small" @click="reviewSuggestion(false, false)">不采用</el-button>
           <el-button size="small" @click="reviewSuggestion(false, true)">报价有误</el-button>
         </div>
         <p v-if="detail?.send_block" class="block-reason">{{ detail.send_block }}。平台页面不会自动点发送。</p>
         <div v-else-if="detail" class="composer">
-          <el-input v-model="draft" type="textarea" :rows="3" placeholder="回复客户。发出后仍要等边端在原页面确认，现在不会显示成已送达。" />
+          <el-input v-model="draft" type="textarea" :rows="3" placeholder="回复客户。边端会在原平台点发送，回读确认前显示为待发送。" />
           <el-button type="primary" :disabled="!canReply" @click="send">发送</el-button>
         </div>
       </template>
@@ -89,6 +92,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
+import { useRoute } from "vue-router";
 import { connectWorkspaceSocket } from "../realtime";
 import { ElMessage } from "element-plus";
 import { api } from "../api";
@@ -115,8 +119,10 @@ interface ChatMessage {
   sender_type: string;
   content_text: string | null;
   delivery_status: string;
+  received_at?: string;
 }
 
+const route = useRoute();
 const session = useSession();
 const scope = ref("pending");
 const presence = ref<"online" | "busy" | "offline">("offline");
@@ -175,7 +181,7 @@ async function select(id: string): Promise<void> {
   order.value = null;
   orderMessage.value = "";
   orderNo.value = "";
-  await api(`/api/v1/conversations/${id}/suggestions`, { method: "POST" }).catch(() => null);
+  // 先拉详情与消息。人工/待接管模式不自动跑建议，避免盖住真实聊天还弹出「需人工确认」。
   const [nextDetail, nextMessages] = await Promise.all([
     api<Detail>(`/api/v1/conversations/${id}`),
     api<{ items: ChatMessage[] }>(`/api/v1/conversations/${id}/messages`),
@@ -183,6 +189,11 @@ async function select(id: string): Promise<void> {
   if (selectedId.value !== id) return;
   detail.value = nextDetail;
   messages.value = nextMessages.items;
+  if (nextDetail.service_mode === "ai") {
+    await api(`/api/v1/conversations/${id}/suggestions`, { method: "POST" }).catch(() => null);
+    if (selectedId.value !== id) return;
+    detail.value = await api<Detail>(`/api/v1/conversations/${id}`);
+  }
   if (agents.value.length === 0 && session.permissions.includes("user.read")) {
     const listed = await api<{ items: { id: string; name: string; status: string }[] }>("/api/v1/users?status=active");
     agents.value = listed.items.filter((user) => user.id !== session.me?.id && user.status === "active");
@@ -332,8 +343,27 @@ function senderName(sender: string): string {
   if (sender === "customer") return "客户";
   if (sender === "human") return "客服";
   if (sender === "ai") return "AI";
+  if (sender === "system_template") return "系统";
   if (sender === "platform_system") return "平台页面发出";
   return sender;
+}
+
+/** 消息时间：当天只显示时分，跨天带月日。 */
+function formatMessageTime(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  const now = new Date();
+  const hh = String(at.getHours()).padStart(2, "0");
+  const mm = String(at.getMinutes()).padStart(2, "0");
+  const sameDay =
+    at.getFullYear() === now.getFullYear()
+    && at.getMonth() === now.getMonth()
+    && at.getDate() === now.getDate();
+  if (sameDay) return `${hh}:${mm}`;
+  const month = String(at.getMonth() + 1).padStart(2, "0");
+  const day = String(at.getDate()).padStart(2, "0");
+  if (at.getFullYear() === now.getFullYear()) return `${month}-${day} ${hh}:${mm}`;
+  return `${at.getFullYear()}-${month}-${day} ${hh}:${mm}`;
 }
 
 /** 出站状态。没在平台上确认到气泡之前，不显示成已送达。 */
@@ -345,9 +375,31 @@ function deliveryName(status: string): string {
   return status;
 }
 
+/** 企微等深链：/workspace?conversation=id。会话可能在「我的」而不在「待接管」。 */
+async function openFromQuery(): Promise<void> {
+  const id = typeof route.query.conversation === "string" ? route.query.conversation.trim() : "";
+  if (!id) return;
+  try {
+    await select(id);
+    if (detail.value?.service_mode === "pending_human") {
+      scope.value = "pending";
+    } else if (detail.value?.service_mode === "human") {
+      scope.value = "mine";
+    } else if (detail.value?.service_mode === "ai") {
+      scope.value = "ai";
+    } else {
+      scope.value = "open";
+    }
+    await loadQueue();
+  } catch {
+    ElMessage.warning("链接中的会话打不开，请从左侧队列选择");
+  }
+}
+
 onMounted(async () => {
   await loadPresence();
   await loadQueue();
+  await openFromQuery();
 });
 onUnmounted(() => realtime.close());
 </script>
@@ -437,6 +489,10 @@ onUnmounted(() => realtime.close());
 .status {
   font-size: 12px;
   color: var(--text-secondary);
+}
+.when {
+  margin-right: 6px;
+  font-variant-numeric: tabular-nums;
 }
 .composer {
   display: flex;

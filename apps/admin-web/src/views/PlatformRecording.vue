@@ -4,7 +4,7 @@
       <div>
         <h2>平台录制</h2>
         <p class="desc">
-          半自动扩展：在测试账号页按提示点击关键元素，生成选择器包 → 地标试跑 → 发布。
+          动态登记平台 → 在测试账号页按提示点选 → 地标试跑 → 发布选择器包。
           只存 CSS，不存脚本；不会自学陌生站点。
         </p>
       </div>
@@ -12,47 +12,87 @@
     </div>
 
     <section class="page-card">
-      <h3 class="section-title">1. 登记录制平台</h3>
-      <el-form inline>
+      <h3 class="section-title">录制平台配置</h3>
+      <p class="hint">这里是动态配置，不是写死下拉。新增后即可对这条配置开始采集。勿用 meituan / douyin。</p>
+      <el-form class="add-form" label-width="72px" @submit.prevent="ensurePlatform">
         <el-form-item label="平台码">
-          <el-input v-model="platformForm.code" placeholder="如 kuaishou_im" style="width: 180px" />
+          <el-input v-model="platformForm.code" placeholder="如 kuaishou_im" />
         </el-form-item>
         <el-form-item label="名称">
-          <el-input v-model="platformForm.name" placeholder="显示名" style="width: 160px" />
+          <el-input v-model="platformForm.name" placeholder="显示名" />
         </el-form-item>
-        <el-button type="primary" @click="ensurePlatform">保存平台</el-button>
+        <el-form-item>
+          <el-button type="primary" native-type="submit">新增配置</el-button>
+        </el-form-item>
       </el-form>
-      <p class="hint">不要用 meituan / douyin（内置适配器）。录制平台默认仅测试账号 + 白名单试跑。</p>
+
+      <el-table :data="recordedPlatforms" empty-text="还没有录制平台，先新增一条配置" size="small">
+        <el-table-column prop="code" label="平台码" width="160" />
+        <el-table-column prop="name" label="名称" min-width="120" />
+        <el-table-column label="来源" width="90">
+          <template #default="{ row }">{{ row.source === "recorded" ? "录制" : row.source }}</template>
+        </el-table-column>
+        <el-table-column label="选择器包" width="100">
+          <template #default="{ row }">{{ packCount(row.id) }}</template>
+        </el-table-column>
+        <el-table-column label="" width="120" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              link
+              type="primary"
+              :disabled="Boolean(session && session.status === 'capturing')"
+              @click="beginForPlatform(row)"
+            >
+              开始采集
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </section>
 
-    <section class="page-card">
-      <h3 class="section-title">2. 开始录制</h3>
+    <section v-if="startTarget" class="page-card">
+      <h3 class="section-title">采集参数 · {{ startTarget.name }}（{{ startTarget.code }}）</h3>
       <el-form label-width="100px" style="max-width: 560px">
-        <el-form-item label="平台">
-          <el-select v-model="startForm.platform_id" style="width: 100%" filterable>
-            <el-option v-for="p in recordedPlatforms" :key="p.id" :label="`${p.name} (${p.code})`" :value="p.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="边端">
-          <el-select v-model="startForm.worker_id" clearable placeholder="默认任意在线边端" style="width: 100%">
-            <el-option v-for="w in workers" :key="w.id" :label="w.name" :value="w.id" />
-          </el-select>
+        <el-form-item label="边端（可选）">
+          <div class="chip-row">
+            <button
+              type="button"
+              class="chip"
+              :class="{ active: !startForm.worker_id }"
+              @click="startForm.worker_id = ''"
+            >
+              任意在线
+            </button>
+            <button
+              v-for="w in workers"
+              :key="w.id"
+              type="button"
+              class="chip"
+              :class="{ active: startForm.worker_id === w.id }"
+              @click="startForm.worker_id = w.id"
+            >
+              {{ w.name }}
+            </button>
+          </div>
         </el-form-item>
         <el-form-item label="URL 包含">
           <el-input
             v-model="startForm.url_patterns_text"
-            placeholder="可选，逗号分隔主机/路径，如 im.xx.com；留空则首次点击页自动记主机"
+            placeholder="可选，逗号分隔；留空则首次点击页自动记主机"
           />
         </el-form-item>
         <el-form-item label="跳过可选">
           <el-switch v-model="startForm.skip_optional" />
         </el-form-item>
-        <el-button type="primary" :disabled="!startForm.platform_id" @click="startSession">开始采集</el-button>
+        <el-form-item>
+          <el-button @click="startTarget = null">取消</el-button>
+          <el-button type="primary" @click="startSession">确认开始</el-button>
+        </el-form-item>
       </el-form>
     </section>
 
     <section v-if="session" class="page-card">
-      <h3 class="section-title">3. 采集进度</h3>
+      <h3 class="section-title">采集进度</h3>
       <p>
         状态：{{ session.status }} · 进度 {{ session.progress.filled }}/{{ session.progress.total }}
         · 必填{{ session.progress.required_done ? "已齐" : "未齐" }}
@@ -83,7 +123,7 @@
     </section>
 
     <section class="page-card">
-      <h3 class="section-title">4. 选择器包 · 试跑 · 发布</h3>
+      <h3 class="section-title">选择器包 · 试跑 · 发布</h3>
       <el-table :data="packs" empty-text="还没有选择器包">
         <el-table-column prop="platform_name" label="平台" width="120" />
         <el-table-column prop="version_no" label="版本" width="70" />
@@ -135,10 +175,12 @@ interface SessionRow {
   captured: Record<string, { css?: string }>;
   progress: { filled: number; total: number; required_done: boolean };
   pack_id: string | null;
+  platform_id?: string;
 }
 
 interface PackRow {
   id: string;
+  platform_id?: string;
   platform_name: string | null;
   version_no: number;
   status: string;
@@ -149,6 +191,7 @@ interface PlatformOpt {
   id: string;
   code: string;
   name: string;
+  source?: string;
 }
 
 const slots = ref<SlotMeta[]>([]);
@@ -156,13 +199,25 @@ const session = ref<SessionRow | null>(null);
 const packs = ref<PackRow[]>([]);
 const workers = ref<{ id: string; name: string }[]>([]);
 const recordedPlatforms = ref<PlatformOpt[]>([]);
+const startTarget = ref<PlatformOpt | null>(null);
 const platformForm = reactive({ code: "", name: "" });
-const startForm = reactive({ platform_id: "", worker_id: "", url_patterns_text: "", skip_optional: false });
+const startForm = reactive({ worker_id: "", url_patterns_text: "", skip_optional: false });
 const manualOpen = ref(false);
 const manualCss = ref("");
 let timer = 0;
 
 const slotRows = computed(() => slots.value);
+
+function packCount(platformId: string): number {
+  return packs.value.filter((item) => item.platform_id === platformId).length;
+}
+
+function beginForPlatform(row: PlatformOpt): void {
+  startTarget.value = row;
+  startForm.worker_id = "";
+  startForm.url_patterns_text = "";
+  startForm.skip_optional = false;
+}
 
 async function reload(): Promise<void> {
   const [slotData, packData, workerData, sessionData, platformData] = await Promise.all([
@@ -176,6 +231,7 @@ async function reload(): Promise<void> {
   packs.value = packData.items;
   workers.value = workerData.items;
   if (sessionData.items[0]) session.value = sessionData.items[0];
+  else if (session.value && session.value.status !== "capturing") session.value = null;
   recordedPlatforms.value = platformData.items.filter(
     (item) => item.source === "recorded" || !["meituan", "douyin"].includes(item.code),
   );
@@ -187,15 +243,18 @@ async function ensurePlatform(): Promise<void> {
       method: "POST",
       body: JSON.stringify(platformForm),
     });
-    recordedPlatforms.value = [...recordedPlatforms.value.filter((p) => p.id !== row.id), row];
-    startForm.platform_id = row.id;
-    ElMessage.success("平台已登记");
+    recordedPlatforms.value = [...recordedPlatforms.value.filter((p) => p.id !== row.id), { ...row, source: "recorded" }];
+    platformForm.code = "";
+    platformForm.name = "";
+    beginForPlatform(row);
+    ElMessage.success("已写入配置");
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "保存失败");
   }
 }
 
 async function startSession(): Promise<void> {
+  if (!startTarget.value) return;
   try {
     const url_patterns = startForm.url_patterns_text
       .split(/[,，\s]+/)
@@ -205,12 +264,13 @@ async function startSession(): Promise<void> {
     session.value = await api<SessionRow>("/api/v1/recording/sessions", {
       method: "POST",
       body: JSON.stringify({
-        platform_id: startForm.platform_id,
+        platform_id: startTarget.value.id,
         worker_id: startForm.worker_id || undefined,
         url_patterns: url_patterns.length ? url_patterns : undefined,
         skip_optional: startForm.skip_optional,
       }),
     });
+    startTarget.value = null;
     ElMessage.success("已开始：请到 Chrome 按红条提示点击");
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "启动失败");
@@ -324,14 +384,43 @@ onUnmounted(() => window.clearInterval(timer));
   margin-top: 16px;
 }
 .hint {
-  margin: 8px 0 0;
+  margin: 0 0 12px;
   color: #667085;
   font-size: 13px;
+}
+.add-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px 12px;
+  align-items: start;
+  margin-bottom: 16px;
+  max-width: 720px;
+}
+.add-form :deep(.el-form-item) {
+  margin-bottom: 0;
 }
 .actions {
   margin-top: 12px;
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  border: 1px solid var(--border, #d0d5dd);
+  background: #fff;
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.chip.active {
+  border-color: var(--el-color-primary, #409eff);
+  color: var(--el-color-primary, #409eff);
+  background: var(--el-color-primary-light-9, #ecf5ff);
 }
 </style>

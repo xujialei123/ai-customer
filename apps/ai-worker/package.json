@@ -7,6 +7,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@aic/logger": "workspace:*",
     "@prisma/client": "6.19.3"
   },
   "devDependencies": {

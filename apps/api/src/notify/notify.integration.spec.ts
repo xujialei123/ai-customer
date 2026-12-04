@@ -146,7 +146,7 @@ test("新建接管会记一条未发送，同一会话再来一条不重复", as
     const markdown = (notes[0]?.payload as { markdown?: string }).markdown ?? "";
     assert.match(markdown, /客户：A\*/);
     assert.match(markdown, /美团/);
-    assert.match(markdown, new RegExp(`/conversations/${first[0]?.conversationId}`));
+    assert.match(markdown, new RegExp(`\\[打开工作台接管回复\\]\\(.*/workspace\\?conversation=${first[0]?.conversationId}\\)`));
     assert.equal(markdown.includes("token"), false);
     await acceptIngressBatch(prisma, {
       platformAccountId: account.id,
@@ -375,7 +375,7 @@ test("待认领满 3 分钟另发一条，不被新建通知的冷却吃掉", as
     });
     assert.equal(noted, 1);
     assert.match(calls[0] ?? "", /超过 3 分钟/);
-    assert.match(calls[0] ?? "", new RegExp(`/conversations/${conversationId}`));
+    assert.match(calls[0] ?? "", new RegExp(`\\[打开工作台接管回复\\]\\(.*/workspace\\?conversation=${conversationId}\\)`));
     assert.equal((calls[0] ?? "").includes("token"), false);
     const second = await notifyUnclaimedTakeovers(prisma, {
       brandId: brand.id,

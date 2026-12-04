@@ -37,7 +37,10 @@ test("工作台链接只带会话编号，不带登录令牌", () => {
     conversationId: "00000000-0000-4000-8000-0000000000c1",
     workspaceBase: "http://localhost:5173/",
   });
-  assert.match(body, /工作台：http:\/\/localhost:5173\/conversations\/00000000-0000-4000-8000-0000000000c1/);
+  assert.match(
+    body,
+    /\[打开工作台接管回复\]\(http:\/\/localhost:5173\/workspace\?conversation=00000000-0000-4000-8000-0000000000c1\)/,
+  );
   assert.equal(body.includes("token"), false);
   assert.equal(body.includes("13800138000"), false);
 });

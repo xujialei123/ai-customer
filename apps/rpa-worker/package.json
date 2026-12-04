@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@aic/contracts": "workspace:*",
+    "@aic/logger": "workspace:*",
     "playwright": "1.65.1"
   },
   "devDependencies": {

@@ -56,6 +56,10 @@ export class AppEnv {
    * audience=all 时不会创建发送任务。
    */
   autoSendEnabled = false;
+  /** pino 级别；缺省 development=debug、production=info */
+  logLevel?: string;
+  /** 日志目录；默认 logs，off 关闭落盘 */
+  logDir?: string;
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
@@ -87,6 +91,8 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   const dims = Number(source.EMBEDDING_DIMENSIONS ?? 1024);
   env.embeddingDimensions = Number.isInteger(dims) && dims > 0 ? dims : 1024;
   env.autoSendEnabled = ["1", "true", "yes", "on"].includes((source.AUTO_SEND_ENABLED ?? "").trim().toLowerCase());
+  env.logLevel = emptyToUndefined(source.LOG_LEVEL);
+  env.logDir = source.LOG_DIR !== undefined ? source.LOG_DIR.trim() : undefined;
   return env;
 }
 

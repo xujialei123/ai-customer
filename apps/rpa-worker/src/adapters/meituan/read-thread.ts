@@ -1,17 +1,43 @@
 /**
  * 读美团当前会话的气泡，或点开列表里的一位顾客。
  * 只点击会话行。不点输入框，不点发送。
+ * 读前会上滚若干次，尽量把当前屏以外的近期历史拉进 DOM。
  */
 import type { Page } from "playwright";
 import type { VisibleBubble } from "./transcript";
 
 export async function readMeituanThread(page: Page): Promise<VisibleBubble[]> {
+  await scrollThreadUp(page).catch(() => undefined);
   return page.evaluate(readOpenThread).catch(() => []);
 }
 
 /** 按昵称点开一行。页面函数不能引用外面的变量，所以昵称从参数传进去。 */
 export async function openMeituanSession(page: Page, name: string): Promise<boolean> {
   return page.evaluate(clickSessionName, name).catch(() => false);
+}
+
+/** 上滚消息区，触发懒加载，便于入库转人工前后的上下文。 */
+async function scrollThreadUp(page: Page): Promise<void> {
+  for (let i = 0; i < 8; i += 1) {
+    const moved = await page
+      .evaluate(() => {
+        const candidates = Array.from(
+          document.querySelectorAll("[class*='message'], [class*='Message'], [class*='chat'], [class*='Chat'], [class*='scroll']"),
+        ) as HTMLElement[];
+        const scroller = candidates.find((node) => {
+          const style = window.getComputedStyle(node);
+          const overflowY = style.overflowY;
+          return (overflowY === "auto" || overflowY === "scroll") && node.scrollHeight > node.clientHeight + 40;
+        });
+        if (!scroller) return false;
+        const before = scroller.scrollTop;
+        scroller.scrollTop = Math.max(0, before - Math.max(240, scroller.clientHeight * 0.85));
+        return scroller.scrollTop < before;
+      })
+      .catch(() => false);
+    if (!moved) break;
+    await page.waitForTimeout(280);
+  }
 }
 
 function readOpenThread(): VisibleBubble[] {

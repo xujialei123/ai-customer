@@ -658,7 +658,7 @@ export class MessageService {
     const rows = await this.prisma.message.findMany({
       where: { conversationId },
       orderBy: { seq: "asc" },
-      take: 50,
+      take: 200,
     });
     return {
       items: rows.map((row) => ({

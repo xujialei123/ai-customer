@@ -8,9 +8,7 @@
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadDotEnv } from "./load-env";
-
-loadDotEnv();
+import { createAppLogger } from "@aic/logger";
 import {
   hasDuplicateNames,
   listNeedsAttention,
@@ -52,12 +50,16 @@ import { sendMeituanReply } from "./adapters/meituan/send";
 import { meituanIngressItems, nextMeituanOpen, type IngressDraft } from "./adapters/meituan/transcript";
 import { ChromeSession, pageStateAfterRead, pickOpenPage, targetsOf, type OpenPage } from "./chrome";
 import { releaseLock, tryAcquireLock } from "./lock";
+import { loadDotEnv } from "./load-env";
 import { activePlatforms, detectFromTargets } from "./platform-registry";
 import { isDouyinListNoise, readDouyinList, readMeituanList } from "./read-pages";
 
+loadDotEnv();
+const log = createAppLogger({ service: "rpa-worker" });
+
 const lockPath = process.env.EDGE_LOCK_PATH || join(tmpdir(), "aic-edge.lock");
 if (tryAcquireLock(lockPath) === "busy") {
-  console.error("已有边端在运行，第二个进程退出");
+  log.error("已有边端在运行，第二个进程退出");
   process.exit(1);
 }
 process.on("exit", () => releaseLock(lockPath));
@@ -128,7 +130,7 @@ createServer((_request, response) => {
   response.setHeader("content-type", "application/json");
   response.end(JSON.stringify({ data: { role: "rpa-worker", pid: process.pid, auto_send: cloud.autoSend, ...latest }, error: null }));
 }).listen(port, () => {
-  console.log(`边端已监听 ${port}。每 ${pollMs / 1000} 秒巡检一次；白名单自测开闸后才发送。`);
+  log.info(`边端已监听 ${port}。每 ${pollMs / 1000} 秒巡检一次；人工回复会点发送，AI 发送仍需白名单自测开闸。`);
 });
 
 void patrol();
@@ -149,18 +151,19 @@ async function patrol(): Promise<void> {
         focus: round.focus,
         reason: round.reason,
       };
-      console.log(`巡检 ${round.reason}`);
+      log.info(`巡检 ${round.reason}`);
       const signature = `${round.meituan}|${round.douyin}|${round.detectedPlatforms.join(",")}|${round.reason}`;
       if (started - lastHeartbeatAt >= heartbeatMs || signature !== lastSignature) {
         await report(round);
         lastHeartbeatAt = started;
         lastSignature = signature;
       }
-      if (cloud.autoSend && round.chromeConnected) {
+      // 人工出站始终尝试拉任务；AI 是否可发由云端 may_send / auto_send 决定。
+      if (round.chromeConnected) {
         await processOutboundSends();
       }
     } catch (error) {
-      console.error("本轮巡检失败", error instanceof Error ? error.message : error);
+      log.error({ err: error instanceof Error ? error : new Error(String(error)) }, "本轮巡检失败");
     }
     const rest = pollMs - (Date.now() - started);
     if (rest > 0) await sleep(rest);
@@ -174,8 +177,8 @@ async function inspectOnce(now: number): Promise<Round> {
     return emptyRound(false, "没有找到 Chrome，巡检无法打开经营宝和来客");
   }
   if (launch.status === "started") {
-    console.log(`已启动 Chrome。调试端口 ${cdp}，用户目录 ${profileDir}`);
-    console.log(`平台注册表：${activePlatforms().map((item) => item.code).join("、")}（active）；指纹占位见 registry`);
+    log.info(`已启动 Chrome。调试端口 ${cdp}，用户目录 ${profileDir}`);
+    log.info(`平台注册表：${activePlatforms().map((item) => item.code).join("、")}（active）；指纹占位见 registry`);
   }
   const connected = await session.ensure(cdp);
   if (!connected) {
@@ -237,7 +240,7 @@ async function inspectOnce(now: number): Promise<Round> {
   if (meituanListReady && meituanPage) {
     const read = await collectMeituan(meituanPage.page, meituanRows, now);
     meituanUploads = read.uploads;
-    if (read.opened) console.log(`打开美团会话 ${read.opened}，只读气泡，不发送`);
+    if (read.opened) log.info(`打开美团会话 ${read.opened}，只读气泡，不发送`);
   }
 
   let douyinUploads: IngressDraft[] = [];
@@ -248,7 +251,7 @@ async function inspectOnce(now: number): Promise<Round> {
     }
     const collected = await collectDouyin(douyinPage.page, douyinRows, now, plan.focus === "douyin");
     douyinUploads = collected.uploads;
-    if (collected.opened) console.log(`打开抖音会话 ${collected.opened}，只读气泡，不发送`);
+    if (collected.opened) log.info(`打开抖音会话 ${collected.opened}，只读气泡，不发送`);
   }
 
   const recordedBatches = await collectRecorded(pages, now);
@@ -332,7 +335,7 @@ async function closeAllBut(matches: OpenPage[], choose: (matches: OpenPage[]) =>
     closed = true;
   }
   if (closed && keep.url.includes("life.douyin.com/cs/")) {
-    console.log("抖音同时开着首页和顾客咨询，留下咨询页，关掉另一个标签");
+    log.info("抖音同时开着首页和顾客咨询，留下咨询页，关掉另一个标签");
   }
   return closed;
 }
@@ -376,7 +379,20 @@ async function collectMeituan(
   const opened = await openMeituanSession(page, openedName);
   if (!opened) return { uploads, opened: "" };
   lastMeituanOpenAt = now;
-  return { uploads, opened: openedName };
+  // 点开后当轮立刻读气泡（含上滚历史），否则要等下一巡检才入库。
+  await sleep(700);
+  const afterBubbles = await readMeituanThread(page);
+  const afterItems = meituanIngressItems({ bubbles: afterBubbles, now: new Date(now) });
+  const afterAllowed = afterItems.filter((item) => cloud.audience === "all" || replyNameListed(cloud.names, item.nickname));
+  const afterUploads = afterAllowed.filter((item) => !seenMessageIds.has(item.platformMessageId));
+  const merged = [...uploads];
+  const seen = new Set(merged.map((item) => item.platformMessageId));
+  for (const item of afterUploads) {
+    if (seen.has(item.platformMessageId)) continue;
+    seen.add(item.platformMessageId);
+    merged.push(item);
+  }
+  return { uploads: merged, opened: openedName };
 }
 
 /**
@@ -409,7 +425,23 @@ async function collectDouyin(
   const opened = await openDouyinSession(page, openedName);
   if (!opened) return { uploads, opened: "" };
   lastDouyinOpenAt = now;
-  return { uploads, opened: openedName };
+  await sleep(700);
+  const after = await readDouyinThread(page);
+  const afterItems = douyinIngressItems({
+    customer: after.customer || openedName,
+    bubbles: after.bubbles,
+    now: new Date(now),
+  });
+  const afterAllowed = afterItems.filter((item) => cloud.audience === "all" || replyNameListed(cloud.names, item.nickname));
+  const afterUploads = afterAllowed.filter((item) => !seenMessageIds.has(item.platformMessageId));
+  const merged = [...uploads];
+  const seen = new Set(merged.map((item) => item.platformMessageId));
+  for (const item of afterUploads) {
+    if (seen.has(item.platformMessageId)) continue;
+    seen.add(item.platformMessageId);
+    merged.push(item);
+  }
+  return { uploads: merged, opened: openedName };
 }
 
 /** 已发布选择器包：匹配 URL 后只读列表与气泡；需账号租约。 */
@@ -439,7 +471,7 @@ async function collectRecorded(pages: OpenPage[], now: number): Promise<UploadBa
       const opened = await openRecordedSession(page.page, pack.document, openedName);
       if (opened) {
         lastRecordedOpenAt.set(pack.platform_code, now);
-        console.log(`打开录制平台会话 ${pack.platform_code}/${openedName}，只读气泡`);
+        log.info(`打开录制平台会话 ${pack.platform_code}/${openedName}，只读气泡`);
       } else {
         customer = "";
       }
@@ -492,7 +524,7 @@ function noteUnknownHosts(hosts: string[]): void {
   for (const host of hosts) {
     if (warnedUnknownHosts.has(host)) continue;
     warnedUnknownHosts.add(host);
-    console.log(`发现未登记平台标签主机 ${host}：只记日志，不收发、不自动配置`);
+    log.info(`发现未登记平台标签主机 ${host}：只记日志，不收发、不自动配置`);
   }
 }
 
@@ -510,7 +542,7 @@ function counts(label: string, rows: { unread: number; pendingReply: boolean }[]
 async function report(round: Round): Promise<void> {
   if (!apiBase || !workerToken) {
     if (!tokenWarned) {
-      console.log("未配置边端令牌，美团消息只读取，不入库");
+      log.info("未配置边端令牌，美团消息只读取，不入库");
       tokenWarned = true;
     }
     return;
@@ -532,7 +564,7 @@ async function report(round: Round): Promise<void> {
       unknownTabHosts: round.unknownTabHosts,
     });
     if (!view) {
-      console.error("心跳没有被接受");
+      log.error("心跳没有被接受");
       return;
     }
     const packAccountIds = view.recordedPacks.map((pack) => pack.account_id).filter(Boolean);
@@ -555,12 +587,12 @@ async function report(round: Round): Promise<void> {
     cloud = view;
     if (view.recording && !recordingBusy) {
       void runRecordingCapture(view.recording).catch((error) => {
-        console.error("录制采集失败", error instanceof Error ? error.message : error);
+        log.error({ err: error instanceof Error ? error : new Error(String(error)) }, "录制采集失败");
       });
     }
     if (view.probe && view.probe.pack_id !== lastProbePackId) {
       void runProbe(view.probe).catch((error) => {
-        console.error("地标试跑失败", error instanceof Error ? error.message : error);
+        log.error({ err: error instanceof Error ? error : new Error(String(error)) }, "地标试跑失败");
       });
     }
     for (const batch of round.uploads) {
@@ -583,27 +615,27 @@ async function report(round: Round): Promise<void> {
       const label =
         batch.platform === "meituan" ? "美团" : batch.platform === "douyin" ? "抖音" : `录制:${batch.platform}`;
       if (!posted) {
-        console.error(`${label}消息没有入库`);
+        log.error(`${label}消息没有入库`);
         continue;
       }
       for (const item of batch.items) seenMessageIds.add(item.platformMessageId);
       if (posted.accepted > 0 || posted.skipped > 0) {
-        console.log(`${label}入库 新 ${posted.accepted}，重复 ${posted.duplicate}，名单外 ${posted.skipped}`);
+        log.info(`${label}入库 新 ${posted.accepted}，重复 ${posted.duplicate}，名单外 ${posted.skipped}`);
       }
     }
   } catch (error) {
-    console.error("心跳发送失败", error instanceof Error ? error.message : error);
+    log.error({ err: error instanceof Error ? error : new Error(String(error)) }, "心跳发送失败");
   }
 }
 
 /**
- * 白名单自测开闸后才拉发送任务。
- * 美团经营宝与抖音来客都可点发送；受众为全部客户时云端不会把 auto_send 打开。
+ * 拉发送任务并在平台点发送。
+ * 人工工作台回复始终可发；AI 仅当云端 auto_send（白名单自测）且 may_send 为真。
  */
 async function processOutboundSends(): Promise<void> {
-  if (!apiBase || !workerToken || !cloud.autoSend) return;
+  if (!apiBase || !workerToken) return;
   const pulled = await pullSendTasks({ apiBase, token: workerToken });
-  if (!pulled.autoSend || pulled.tasks.length === 0) return;
+  if (pulled.tasks.length === 0) return;
   const pages = await session.listPages();
   const meituanPage = pickOpenPage(pages, "meituan");
   const douyinPage = pickOpenPage(pages, "douyin");
@@ -631,7 +663,7 @@ async function processOutboundSends(): Promise<void> {
         bubbleSeen: sent.bubbleSeen,
         errorCode: sent.bubbleSeen ? undefined : "bubble_missing",
       });
-      console.log(`抖音发送 ${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
+      log.info(`抖音发送 ${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
       continue;
     }
     if (platform === "meituan" || !platform) {
@@ -649,7 +681,7 @@ async function processOutboundSends(): Promise<void> {
         bubbleSeen: sent.bubbleSeen,
         errorCode: sent.bubbleSeen ? undefined : "bubble_missing",
       });
-      console.log(`美团发送 ${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
+      log.info(`美团发送 ${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
       continue;
     }
     const pack = cloud.recordedPacks.find((item) => item.platform_code === platform) as RecordedPackView | undefined;
@@ -675,7 +707,7 @@ async function processOutboundSends(): Promise<void> {
       bubbleSeen: sent.bubbleSeen,
       errorCode: sent.bubbleSeen ? undefined : "bubble_missing",
     });
-    console.log(`录制平台发送 ${platform}/${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
+    log.info(`录制平台发送 ${platform}/${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
   }
 }
 
@@ -683,20 +715,20 @@ async function runRecordingCapture(directive: NonNullable<CloudView["recording"]
   if (!apiBase || !workerToken || recordingBusy) return;
   recordingBusy = true;
   try {
-    console.log(`录制中 [${directive.platform_name}] ${directive.instruction}`);
+    log.info(`录制中 [${directive.platform_name}] ${directive.instruction}`);
     const pages = await session.listPages();
     const page =
       pages.find((item) => pageMatchesPatterns(item.url, directive.url_patterns))
       ?? pages.find((item) => item.url.startsWith("http"))
       ?? null;
     if (!page) {
-      console.log("录制：没有可用标签页，请先打开目标客服页");
+      log.info("录制：没有可用标签页，请先打开目标客服页");
       return;
     }
     await page.page.bringToFront().catch(() => undefined);
     const hit = await captureOneClick(page.page, 180_000);
     if (!hit?.css) {
-      console.log("录制：本轮未点选或超时");
+      log.info("录制：本轮未点选或超时");
       return;
     }
     const ok = await postRecordingCapture({
@@ -709,7 +741,7 @@ async function runRecordingCapture(directive: NonNullable<CloudView["recording"]
       textSample: hit.text_sample,
       pageUrl: hit.page_url,
     });
-    console.log(ok ? `录制已上报 ${directive.slot_key} → ${hit.css}` : "录制上报失败");
+    log.info(ok ? `录制已上报 ${directive.slot_key} → ${hit.css}` : "录制上报失败");
   } finally {
     recordingBusy = false;
   }
@@ -718,7 +750,7 @@ async function runRecordingCapture(directive: NonNullable<CloudView["recording"]
 async function runProbe(directive: NonNullable<CloudView["probe"]>): Promise<void> {
   if (!apiBase || !workerToken) return;
   lastProbePackId = directive.pack_id;
-  console.log(`地标试跑 ${directive.platform_code} pack=${directive.pack_id}`);
+  log.info(`地标试跑 ${directive.platform_code} pack=${directive.pack_id}`);
   const pages = await session.listPages();
   const page =
     pages.find((item) => pageMatchesPatterns(item.url, directive.url_patterns))
@@ -749,7 +781,7 @@ async function runProbe(directive: NonNullable<CloudView["probe"]>): Promise<voi
     pageUrl: page.url,
     results: probed.results,
   });
-  console.log(`地标试跑 ${probed.ok ? "通过" : "未通过"}${ok ? "" : "（上报失败）"}`);
+  log.info(`地标试跑 ${probed.ok ? "通过" : "未通过"}${ok ? "" : "（上报失败）"}`);
 }
 
 /** 环境变量不是正整数时用默认值，避免把轮询间隔配成 0 打满 CPU。 */
