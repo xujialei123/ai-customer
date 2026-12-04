@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.turbo/
+.env
+.env.local
+*.log
+coverage/
+.DS_Store
+apps/admin-web/dist/
+apps/*/.tsbuildinfo
+packages/*/.tsbuildinfo
+.prisma/
+backups/

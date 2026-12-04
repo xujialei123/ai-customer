@@ -1,0 +1,820 @@
+import { HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
+import {
+  DEFAULT_HANDOVER_WORDS,
+  extractOrderLookup,
+  guardModelReply,
+  handoverEscalation,
+  planCustomerTurn,
+  reopenPolicyForClose,
+  replyBlockReason,
+  scrubPlatformNames,
+  type OrderGrade,
+  type RuleHit,
+} from "@aic/contracts";
+import { Prisma } from "@prisma/client";
+import { chatCompletion } from "../ai/openai-compat";
+import { LlmConfigService } from "../ai/llm-config.service";
+import { PromptService } from "../ai/prompt.service";
+import { ApiException } from "../common/api-exception";
+import { PrismaService } from "../common/prisma.service";
+import type { AuthUser } from "../common/request-context";
+import { AppEnv } from "../config/env";
+import { KnowledgeService } from "../knowledge/knowledge.service";
+import { suggestionSystemPrompt } from "../knowledge/knowledge-search";
+import { OrderService } from "../order/order.service";
+import { acceptIngressBatch, type IngressItem } from "./ingress";
+import {
+  claimConversation,
+  closeIdleAiConversations,
+  createAiAutoReply,
+  createHumanReply,
+  releaseStaleAssignees,
+  returnConversationToAi,
+  transferConversation,
+} from "./reply";
+import { scanUnrepliedIncidents } from "../incident/scan";
+import { notifyUnclaimedTakeovers } from "../notify/unclaimed";
+import { enqueueWecomNotice } from "../notify/enqueue";
+import { RuleService } from "../rules/rule.service";
+import { WorkspaceGateway } from "../realtime/workspace.gateway";
+
+/** 客户、会话和工作台回复。真正的去重和待发送规则在 ingress、reply 里。 */
+@Injectable()
+export class MessageService {
+  private readonly log = new Logger(MessageService.name);
+
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(AppEnv) private readonly env: AppEnv,
+    @Inject(KnowledgeService) private readonly knowledge: KnowledgeService,
+    @Inject(OrderService) private readonly orders: OrderService,
+    @Inject(RuleService) private readonly rules: RuleService,
+    @Inject(PromptService) private readonly prompts: PromptService,
+    @Inject(LlmConfigService) private readonly llm: LlmConfigService,
+    @Inject(WorkspaceGateway) private readonly workspace: WorkspaceGateway,
+  ) {}
+
+  /** 有订阅者时推一条轻量事件。没有人听就不发。 */
+  private notifyConversation(brandId: string, conversationId: string, event: string) {
+    this.workspace.publishConversation(brandId, conversationId, { event });
+  }
+
+  /** 最近进线的客户。只搜显示名和客户号，不拿手机号当搜索条件。 */
+  listCustomers(actor: AuthUser, q?: string) {
+    return this.prisma.customer.findMany({
+      where: {
+        brandId: actor.brandId,
+        ...(q ? { OR: [{ displayName: { contains: q } }, { customerNo: { contains: q } }] } : {}),
+      },
+      orderBy: { lastInboundAt: "desc" },
+      take: 50,
+      include: { identities: { select: { nickname: true, identityStatus: true, account: { select: { platform: { select: { code: true } } } } } } },
+    }).then((rows) => ({
+      items: rows.map((row) => ({
+        id: row.id,
+        customer_no: row.customerNo,
+        display_name: row.displayName,
+        status: row.status,
+        last_inbound_at: row.lastInboundAt,
+        identities: row.identities.map((item) => ({
+          platform_code: item.account.platform.code,
+          nickname: item.nickname,
+          identity_status: item.identityStatus,
+        })),
+      })),
+      next_cursor: null,
+    }));
+  }
+
+  /** 客户档案。verified_phone 固定为空，号码还没采集时不能显示成已核验。 */
+  async getCustomer(actor: AuthUser, id: string) {
+    const customer = await this.prisma.customer.findFirst({
+      where: { id, brandId: actor.brandId },
+      include: {
+        identities: { include: { account: { include: { platform: true } } } },
+        notes: { orderBy: { createdAt: "desc" }, take: 20 },
+        tags: { include: { tag: true } },
+        conversations: { orderBy: { lastMessageAt: "desc" }, take: 10 },
+      },
+    });
+    if (!customer) throw new ApiException(HttpStatus.NOT_FOUND, "not_found", "客户不存在");
+    return {
+      id: customer.id,
+      customer_no: customer.customerNo,
+      display_name: customer.displayName,
+      status: customer.status,
+      verified_phone: null,
+      identities: customer.identities.map((item) => ({
+        id: item.id,
+        platform_code: item.account.platform.code,
+        nickname: item.nickname,
+        identity_status: item.identityStatus,
+        key_source: item.keySource,
+      })),
+      notes: customer.notes.map((note) => ({ id: note.id, body: note.body, created_at: note.createdAt })),
+      tags: customer.tags.map((link) => ({ id: link.tag.id, name: link.tag.name })),
+      conversations: customer.conversations.map((item) => ({
+        id: item.id,
+        lifecycle: item.lifecycle,
+        service_mode: item.serviceMode,
+        last_message_at: item.lastMessageAt,
+      })),
+    };
+  }
+
+  /** 新增备注。旧备注保留，方便事后看是谁在什么时候写的。 */
+  async addNote(actor: AuthUser, customerId: string, body: string) {
+    await this.requireCustomer(actor.brandId, customerId);
+    const note = await this.prisma.customerNote.create({ data: { customerId, body, createdBy: actor.id } });
+    return { id: note.id, body: note.body, created_at: note.createdAt };
+  }
+
+  /** 拉黑，并把还在 AI 手里的会话转给人工。已经人工接待的不改处理人。 */
+  async block(actor: AuthUser, customerId: string) {
+    await this.requireCustomer(actor.brandId, customerId);
+    await this.prisma.customer.update({ where: { id: customerId }, data: { status: "blocked" } });
+    await this.prisma.conversation.updateMany({
+      where: { customerId, lifecycle: "open", serviceMode: "ai" },
+      data: { serviceMode: "pending_human" },
+    });
+    return { status: "blocked" };
+  }
+
+  /** 工作台四个队列。先放回超时未回复的处理人，再记超时异常，然后按范围查询。 */
+  async listConversations(actor: AuthUser, scope?: string) {
+    if (scope !== "closed") {
+      await releaseStaleAssignees(this.prisma, actor.brandId);
+      await notifyUnclaimedTakeovers(this.prisma, {
+        brandId: actor.brandId,
+        workspaceBase: process.env.CORS_ORIGIN,
+        webhookUrl: process.env.WECOM_WEBHOOK_URL,
+      });
+      await scanUnrepliedIncidents(this.prisma, {
+        brandId: actor.brandId,
+        workspaceBase: process.env.CORS_ORIGIN,
+        webhookUrl: process.env.WECOM_WEBHOOK_URL,
+      });
+      await closeIdleAiConversations(this.prisma, actor.brandId);
+    }
+    const where = {
+      brandId: actor.brandId,
+      lifecycle: scope === "closed" ? "closed" : "open",
+      ...(scope === "pending" ? { serviceMode: "pending_human" } : {}),
+      ...(scope === "mine" ? { serviceMode: "human", assigneeUserId: actor.id } : {}),
+      ...(scope === "ai" ? { serviceMode: "ai" } : {}),
+    };
+    return this.prisma.conversation.findMany({
+      where,
+      // 待接管按等待时间，越久没处理的越靠前。
+      orderBy: scope === "pending" ? { lastInboundAt: "asc" } : { lastMessageAt: "desc" },
+      take: 50,
+      include: { customer: true, account: { include: { platform: true } } },
+    }).then((rows) => ({
+      items: rows.map((row) => ({
+        id: row.id,
+        customer_id: row.customerId,
+        customer_name: row.customer.displayName,
+        platform_code: row.account.platform.code,
+        lifecycle: row.lifecycle,
+        service_mode: row.serviceMode,
+        identity_status: row.identityStatus,
+        summary_text: row.summaryText,
+        last_inbound_at: row.lastInboundAt,
+        last_message_at: row.lastMessageAt,
+      })),
+      next_cursor: null,
+    }));
+  }
+
+  /** 会话详情。send_block 告诉工作台现在为什么不能发。 */
+  async getConversation(actor: AuthUser, id: string) {
+    const row = await this.prisma.conversation.findFirst({
+      where: { id, brandId: actor.brandId },
+      include: { customer: true, account: { include: { platform: true } } },
+    });
+    if (!row) throw new ApiException(HttpStatus.NOT_FOUND, "not_found", "会话不存在");
+    return {
+      id: row.id,
+      customer_id: row.customerId,
+      customer_name: row.customer.displayName,
+      platform_code: row.account.platform.code,
+      lifecycle: row.lifecycle,
+      service_mode: row.serviceMode,
+      identity_status: row.identityStatus,
+      reopen_policy: row.reopenPolicy,
+      resolution: row.resolution,
+      version: row.version,
+      assignee_user_id: row.assigneeUserId,
+      summary_text: row.summaryText,
+      send_block: replyBlockReason({
+        lifecycle: row.lifecycle,
+        serviceMode: row.serviceMode,
+        assigneeUserId: row.assigneeUserId,
+        actorUserId: actor.id,
+      }),
+      suggestion: await this.latestSuggestion(row.id),
+      escalation: await this.escalation(row.id, row.serviceMode, row.lastInboundAt),
+    };
+  }
+
+  /**
+   * 入站接受后由边端链路触发。白名单自测开闸时才写出站任务。
+   */
+  async suggestAfterIngress(conversationId: string): Promise<void> {
+    const conversation = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: { brandId: true, serviceMode: true, lifecycle: true },
+    });
+    if (!conversation || conversation.lifecycle !== "open" || conversation.serviceMode !== "ai") return;
+    const actor: AuthUser = {
+      id: "00000000-0000-0000-0000-000000000001",
+      brandId: conversation.brandId,
+      name: "system",
+      email: "system@local",
+      permissions: [],
+    };
+    await this.suggest(actor, conversationId);
+  }
+
+  /**
+   * 按最后一条顾客消息生成建议或转人工说明。
+   * 默认只写 ai_runs。白名单自测且 AUTO_SEND_ENABLED 时才写出站与 rpa_tasks。
+   * 模型没配置时不编一句顾客回复。
+   */
+  async suggest(actor: AuthUser, conversationId: string) {
+    const conversation = await this.requireConversation(actor.brandId, conversationId);
+    const message = await this.prisma.message.findFirst({
+      where: { conversationId, direction: "in", senderType: "customer" },
+      orderBy: { seq: "desc" },
+    });
+    const handoverWords = await this.publishedHandoverWords(conversation.brandId);
+    const account = await this.prisma.platformAccount.findUnique({
+      where: { id: conversation.platformAccountId },
+      include: { platform: true },
+    });
+    const customer = conversation.customerId
+      ? await this.prisma.customer.findUnique({ where: { id: conversation.customerId } })
+      : null;
+    const ruleHits = await this.rules.evaluate(conversation.brandId, {
+      text: message?.contentText ?? "",
+      messageType: message?.messageType ?? "text",
+      platform: account?.platform.code ?? "",
+      customerStatus: customer?.status ?? "active",
+      accountStatus: account?.automationStatus ?? "paused",
+    });
+    await this.applyRuleSideEffects(conversation.brandId, conversation.id, conversation.customerId, ruleHits);
+    const chatEndpoint = await this.llm.resolve(actor.brandId, "generator");
+    const modelConfigured = chatEndpoint.configured;
+    let knowledgeHits: { chunk_id: string; body: string; score: number }[] = [];
+    let modelReply: string | null = null;
+    let modelName: string | null = null;
+    let promptTokens: number | null = null;
+    let completionTokens: number | null = null;
+    let promptVersionId: string | null = null;
+    let guardResult: Record<string, unknown> | null = null;
+    let orderPlan: { status: "suggestion" | "handover"; reason: string; suggestionText: string } | null = null;
+    if (message?.contentText && conversation.serviceMode === "ai") {
+      orderPlan = await this.tryOrderSuggestion(actor, conversationId, message.contentText);
+      if (!orderPlan) {
+        knowledgeHits = (await this.knowledge.search(actor, message.contentText, { conversationId })).items;
+        if (modelConfigured && chatEndpoint.apiKey && chatEndpoint.baseUrl && chatEndpoint.model) {
+          try {
+            const custom = await this.prompts.active(actor.brandId, "generator");
+            promptVersionId = custom?.id ?? null;
+            const system = [
+              custom?.body.trim() || null,
+              suggestionSystemPrompt(knowledgeHits.map((hit) => ({ id: hit.chunk_id, body: hit.body }))),
+            ]
+              .filter(Boolean)
+              .join("\n\n");
+            const generated = await chatCompletion({
+              baseUrl: chatEndpoint.baseUrl,
+              apiKey: chatEndpoint.apiKey,
+              model: chatEndpoint.model,
+              messages: [
+                { role: "system", content: system },
+                { role: "user", content: message.contentText },
+              ],
+              maxTokens: 280,
+              temperature: 0.2,
+              timeoutMs: chatEndpoint.timeoutMs,
+            });
+            modelReply = generated.text;
+            modelName = generated.model;
+            promptTokens = generated.promptTokens;
+            completionTokens = generated.completionTokens;
+            const guarded = guardModelReply(generated.text, { hasStructuredPrice: false, hasStructuredSla: false });
+            guardResult = guarded.ok ? { ok: true } : { ok: false, reason: guarded.reason };
+          } catch (error) {
+            this.log.warn(`模型草稿失败：${error instanceof Error ? error.message : "unknown"}`);
+            modelReply = null;
+            guardResult = { ok: false, reason: "model_call_failed" };
+          }
+        }
+      }
+    }
+    let plan = orderPlan
+      ? orderPlan
+      : planCustomerTurn({
+          serviceMode: conversation.serviceMode,
+          customerText: message?.contentText ?? "",
+          modelConfigured,
+          modelReply,
+          hasStructuredPrice: false,
+          hasStructuredSla: false,
+          handoverWords,
+        });
+    const ruleHandover = ruleHits.find((hit) => hit.actions.some((action) => action.action === "handover"));
+    if (ruleHandover && !orderPlan) {
+      const reason = ruleHandover.actions.find((action) => action.action === "handover");
+      plan = {
+        status: "handover",
+        reason: reason && "reason" in reason ? `rule_${reason.reason}` : "rule_handover",
+        suggestionText: "规则命中，需要人工处理。系统没有生成要发给顾客的内容。",
+      };
+    }
+    const ruleTemplate = ruleHits.flatMap((hit) => hit.actions).find((action) => action.action === "use_template");
+    if (!orderPlan && !ruleHandover && ruleTemplate && ruleTemplate.action === "use_template") {
+      plan = {
+        status: "suggestion",
+        reason: "rule_template",
+        suggestionText: `请使用模板 ${ruleTemplate.template_id} 回复。系统没有自动发出。`,
+      };
+    }
+    // 交还 AI 后的防重发：只挡模型/知识草稿，不挡查单结果（完整单号可重复核对）。
+    if (message && !orderPlan) {
+      const returned = await this.prisma.takeoverTask.findFirst({
+        where: { conversationId, completionAction: "return_to_ai", triggerMessageId: message.id, status: "done" },
+      });
+      if (returned) {
+        plan = { status: "handover", reason: "already_reviewed", suggestionText: "这条已经交还过，不会再补一条自动回复。" };
+      }
+    }
+    if ((plan.reason === "model_unconfigured" || plan.reason === "guard_length" || plan.reason === "guard_promise" || plan.reason === "guard_price" || plan.reason === "guard_sla" || plan.reason === "guard_platform") && knowledgeHits[0]) {
+      plan = { status: "suggestion", reason: "knowledge_hit", suggestionText: scrubPlatformNames(knowledgeHits[0].body) };
+    }
+    if (plan.status === "suggestion" && plan.suggestionText) {
+      plan = { ...plan, suggestionText: scrubPlatformNames(plan.suggestionText) };
+    }
+    if (message && plan.status !== "skipped") {
+      const cited = plan.reason === "model" || plan.reason === "knowledge_hit" ? knowledgeHits.map((hit) => hit.chunk_id) : [];
+      await this.prisma.aiRun.upsert({
+        where: { conversationId_triggerMessageId: { conversationId, triggerMessageId: message.id } },
+        create: {
+          conversationId,
+          triggerMessageId: message.id,
+          purpose: "suggestion",
+          status: plan.status,
+          reason: plan.reason,
+          suggestionText: plan.suggestionText,
+          wouldAutoSend: plan.status === "suggestion",
+          promptVersionId,
+          modelName,
+          promptTokens,
+          completionTokens,
+          guardResult: (guardResult as Prisma.InputJsonValue | undefined) ?? undefined,
+          citedChunkIds: cited,
+        },
+        update: {
+          purpose: "suggestion",
+          status: plan.status,
+          reason: plan.reason,
+          suggestionText: plan.suggestionText,
+          wouldAutoSend: plan.status === "suggestion",
+          promptVersionId,
+          modelName,
+          promptTokens,
+          completionTokens,
+          guardResult: (guardResult as Prisma.InputJsonValue | undefined) ?? undefined,
+          citedChunkIds: cited,
+        },
+      });
+    }
+    if (message && plan.status === "handover") {
+      await this.openHandoverFromSuggestion({
+        brandId: conversation.brandId,
+        conversationId,
+        messageId: message.id,
+        reason: plan.reason,
+        summary: message.contentText?.trim() || plan.suggestionText,
+        nickname: customer?.displayName ?? "客",
+        platformCode: account?.platform.code ?? "",
+      });
+    }
+    if (message && plan.status === "suggestion" && plan.suggestionText) {
+      await this.enqueueWhitelistAutoSend({
+        brandId: conversation.brandId,
+        conversationId,
+        triggerMessageId: message.id,
+        text: plan.suggestionText,
+        nickname: customer?.displayName ?? "",
+        platformCode: account?.platform.code ?? "",
+      });
+    }
+    return {
+      status: plan.status,
+      reason: plan.reason,
+      suggestion_text: plan.suggestionText,
+      trigger_message_id: message?.id ?? null,
+    };
+  }
+
+  /**
+   * 原文里抽到洗衣单号/手机号时走订单只读接口。
+   * 槽位足够才查；查不到或接口失败转人工说明，不让模型编进度。
+   */
+  private async tryOrderSuggestion(
+    actor: AuthUser,
+    conversationId: string,
+    customerText: string,
+  ): Promise<{ status: "suggestion" | "handover"; reason: string; suggestionText: string } | null> {
+    const lookup = extractOrderLookup(customerText);
+    if (!lookup) return null;
+    try {
+      const grade = await this.orders.search(actor, lookup, {
+        conversationId,
+        reason: "ai_auto_order_lookup",
+      });
+      return spokenOrderPlan(grade);
+    } catch (error) {
+      const code = error instanceof ApiException ? ((error.getResponse() as { code?: string })?.code ?? "") : "";
+      if (code === "identity_unconfirmed") {
+        return {
+          status: "suggestion",
+          reason: "order_identity_unconfirmed",
+          suggestionText: "目前还不能用手机号自动查单。请提供完整洗衣单号（例如 yl_ 开头），或稍等人工同事帮您核对。",
+        };
+      }
+      if (code === "order_unconfigured") {
+        return {
+          status: "handover",
+          reason: "order_unconfigured",
+          suggestionText: "订单接口尚未配置，请人工在运营端核对后回复。",
+        };
+      }
+      this.log.warn(`自动查单失败：${error instanceof Error ? error.message : "unknown"}`);
+      return {
+        status: "handover",
+        reason: "order_lookup_failed",
+        suggestionText: "订单暂时查不到，请人工同事核实后再回复您。",
+      };
+    }
+  }
+
+  /** 仅 AUTO_SEND_ENABLED + 白名单受众时创建发送任务。全部客户一律不发。 */
+  private async enqueueWhitelistAutoSend(input: {
+    brandId: string;
+    conversationId: string;
+    triggerMessageId: string;
+    text: string;
+    nickname: string;
+    platformCode: string;
+  }): Promise<void> {
+    if (!this.env.autoSendEnabled) return;
+    const policy = await this.prisma.aiReplyPolicy.findUnique({ where: { brandId: input.brandId } });
+    if (policy?.audience !== "whitelist") {
+      this.log.warn("AUTO_SEND_ENABLED 已开，但回复范围不是白名单，跳过自动发送");
+      return;
+    }
+    const identity = await this.prisma.conversation.findUnique({
+      where: { id: input.conversationId },
+      select: { identity: { select: { nickname: true } } },
+    });
+    const created = await createAiAutoReply(this.prisma, {
+      ...input,
+      nickname: identity?.identity.nickname || input.nickname,
+    });
+    if (created?.created) {
+      this.log.log(`白名单自测已创建发送任务 message=${created.id}`);
+      this.notifyConversation(input.brandId, input.conversationId, "message.outbound");
+    }
+  }
+
+  /**
+   * 建议判定为转人工时：建待接管、会话改 pending_human、值班群通知。
+   * 通知失败不回滚接管。已有 waiting/processing 任务时不重复建。
+   */
+  private async openHandoverFromSuggestion(input: {
+    brandId: string;
+    conversationId: string;
+    messageId: string;
+    reason: string;
+    summary: string;
+    nickname: string;
+    platformCode: string;
+  }): Promise<void> {
+    const reasonCode = takeoverReasonFromPlan(input.reason);
+    const taskId = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.takeoverTask.findFirst({
+        where: { conversationId: input.conversationId, status: { in: ["waiting", "processing"] } },
+      });
+      if (existing) return null;
+      const conversation = await tx.conversation.findUnique({ where: { id: input.conversationId } });
+      if (!conversation || conversation.serviceMode === "human") return null;
+      let createdId: string | null = null;
+      try {
+        const created = await tx.takeoverTask.create({
+          data: {
+            conversationId: input.conversationId,
+            reasonCode,
+            triggerMessageId: input.messageId,
+            status: "waiting",
+          },
+        });
+        createdId = created.id;
+      } catch (error) {
+        // 同会话并发入站时，另一条建议可能已占住 open 唯一索引。
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
+        return null;
+      }
+      if (conversation.serviceMode !== "pending_human") {
+        await tx.conversation.update({
+          where: { id: input.conversationId },
+          data: { serviceMode: "pending_human", version: { increment: 1 } },
+        });
+        await tx.conversationStateLog.create({
+          data: {
+            conversationId: input.conversationId,
+            fromLifecycle: conversation.lifecycle,
+            toLifecycle: conversation.lifecycle,
+            fromMode: conversation.serviceMode,
+            toMode: "pending_human",
+            reasonCode,
+          },
+        });
+      }
+      return createdId;
+    });
+    if (!taskId) return;
+    await enqueueWecomNotice(this.prisma, {
+      brandId: input.brandId,
+      conversationId: input.conversationId,
+      dedupKey: `takeover:${taskId}:created`,
+      platform: input.platformCode === "meituan" ? "美团" : input.platformCode === "douyin" ? "抖音" : input.platformCode || "平台",
+      reason: noticeReasonFromPlan(input.reason),
+      summary: input.summary.slice(0, 80),
+      nickname: input.nickname,
+      workspaceBase: this.env.corsOrigin,
+      webhookUrl: this.env.wecomWebhookUrl,
+    });
+  }
+
+  private async latestSuggestion(conversationId: string) {
+    const run = await this.prisma.aiRun.findFirst({
+      where: { conversationId },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!run) return null;
+    return { status: run.status, reason: run.reason, suggestion_text: run.suggestionText, would_auto_send: run.wouldAutoSend, adopted: run.adopted, price_flagged: run.priceFlagged };
+  }
+
+  /** 只取已发布词。没有记录时用内置词，草稿不参与。 */
+  private async publishedHandoverWords(brandId: string): Promise<string[]> {
+    const row = await this.prisma.handoverWordVersion.findFirst({
+      where: { brandId, status: "published" },
+      orderBy: { versionNo: "desc" },
+    });
+    return row && row.words.length > 0 ? row.words : DEFAULT_HANDOVER_WORDS;
+  }
+  private async escalation(conversationId: string, serviceMode: string, lastInboundAt: Date | null) {
+    const waiting = await this.prisma.takeoverTask.findFirst({
+      where: { conversationId, status: "waiting" },
+      orderBy: { createdAt: "asc" },
+    });
+    const outbound = await this.prisma.message.findFirst({
+      where: { conversationId, direction: "out", senderType: "human" },
+      orderBy: { seq: "desc" },
+    });
+    return handoverEscalation({
+      serviceMode,
+      waitingSince: waiting?.createdAt ?? (serviceMode === "pending_human" ? lastInboundAt : null),
+      lastInboundAt,
+      lastHumanOutboundAt: outbound?.receivedAt ?? null,
+      now: new Date(),
+    });
+  }
+
+  /** 客服对照这条建议。只更新影子字段，不写出站，也不创建发送任务。 */
+  async reviewSuggestion(actor: AuthUser, conversationId: string, input: { adopted: boolean; priceError: boolean }) {
+    await this.requireConversation(actor.brandId, conversationId);
+    const run = await this.prisma.aiRun.findFirst({ where: { conversationId }, orderBy: { createdAt: "desc" } });
+    if (!run) throw new ApiException(HttpStatus.NOT_FOUND, "not_found", "还没有建议可以对照");
+    const updated = await this.prisma.aiRun.update({
+      where: { id: run.id },
+      data: { adopted: input.adopted, priceFlagged: input.priceError },
+    });
+    return { adopted: updated.adopted, price_flagged: updated.priceFlagged, would_auto_send: updated.wouldAutoSend };
+  }
+
+  /** 交给 claimConversation。这里只补上当前品牌和客服。 */
+  async claim(actor: AuthUser, conversationId: string) {
+    const result = await claimConversation(this.prisma, { brandId: actor.brandId, conversationId, actorUserId: actor.id });
+    this.notifyConversation(actor.brandId, conversationId, "claimed");
+    return result;
+  }
+
+  /** 转交。主管可以转走别人名下的会话，原处理人随后不能再发。 */
+  async transfer(actor: AuthUser, conversationId: string, targetUserId: string) {
+    const result = await transferConversation(this.prisma, {
+      brandId: actor.brandId,
+      conversationId,
+      actorUserId: actor.id,
+      targetUserId,
+      supervisor: actor.permissions.includes("conversation.close"),
+    });
+    this.notifyConversation(actor.brandId, conversationId, "transferred");
+    return result;
+  }
+
+  /** 交还 AI。不创建出站。当前顾客消息之后再打开，也不会补回复。 */
+  async returnToAi(actor: AuthUser, conversationId: string, note: string) {
+    const result = await returnConversationToAi(this.prisma, {
+      brandId: actor.brandId,
+      conversationId,
+      actorUserId: actor.id,
+      note,
+      supervisor: actor.permissions.includes("conversation.close"),
+    });
+    this.notifyConversation(actor.brandId, conversationId, "returned");
+    return result;
+  }
+
+  /** 交给 createHumanReply。发出去的是待发送，不是已送达。 */
+  async reply(actor: AuthUser, conversationId: string, text: string, idempotencyKey: string) {
+    const result = await createHumanReply(this.prisma, {
+      brandId: actor.brandId,
+      conversationId,
+      actorUserId: actor.id,
+      text,
+      idempotencyKey,
+    });
+    this.notifyConversation(actor.brandId, conversationId, "message.outbound");
+    return result;
+  }
+
+  /** 按 seq 升序。seq 是入库顺序，不使用平台时钟。 */
+  async listMessages(actor: AuthUser, conversationId: string) {
+    await this.requireConversation(actor.brandId, conversationId);
+    const rows = await this.prisma.message.findMany({
+      where: { conversationId },
+      orderBy: { seq: "asc" },
+      take: 50,
+    });
+    return {
+      items: rows.map((row) => ({
+        id: row.id,
+        seq: Number(row.seq),
+        direction: row.direction,
+        sender_type: row.senderType,
+        message_type: row.messageType,
+        content_text: row.contentText,
+        delivery_status: row.deliveryStatus,
+        received_at: row.receivedAt,
+      })),
+      next_cursor: null,
+    };
+  }
+
+  /** 乐观锁结束会话。版本对不上就拒绝，避免两个人同时关掉写成两种重开策略。 */
+  async close(actor: AuthUser, conversationId: string, resolution: "resolved" | "unresolved") {
+    const current = await this.requireConversation(actor.brandId, conversationId);
+    if (current.lifecycle !== "open") throw new ApiException(HttpStatus.CONFLICT, "conflict", "会话已经结束");
+    const policy = reopenPolicyForClose(resolution);
+    const updated = await this.prisma.conversation.updateMany({
+      where: { id: conversationId, version: current.version, lifecycle: "open" },
+      data: {
+        lifecycle: "closed",
+        resolution,
+        closeReason: resolution === "resolved" ? "agent_resolved" : "agent_unresolved",
+        reopenPolicy: policy,
+        version: { increment: 1 },
+      },
+    });
+    if (updated.count !== 1) throw new ApiException(HttpStatus.CONFLICT, "conversation_mode_conflict", "会话状态已经变化，请刷新后再试");
+    await this.prisma.conversationStateLog.create({
+      data: {
+        conversationId,
+        fromLifecycle: "open",
+        toLifecycle: "closed",
+        fromMode: current.serviceMode,
+        toMode: current.serviceMode,
+        reasonCode: resolution === "resolved" ? "agent_resolved" : "agent_unresolved",
+        operatorId: actor.id,
+      },
+    });
+    this.notifyConversation(actor.brandId, conversationId, "closed");
+    return { lifecycle: "closed", reopen_policy: policy, resolution };
+  }
+
+  /** 把这个客服的已读位置推到当前最后一条。 */
+  async markRead(actor: AuthUser, conversationId: string) {
+    const conversation = await this.requireConversation(actor.brandId, conversationId);
+    await this.prisma.conversationRead.upsert({
+      where: { userId_conversationId: { userId: actor.id, conversationId } },
+      update: { lastReadSeq: conversation.lastSeq },
+      create: { userId: actor.id, conversationId, lastReadSeq: conversation.lastSeq },
+    });
+    return { last_read_seq: Number(conversation.lastSeq) };
+  }
+
+  /** 仅开发环境的入库入口。生产拒绝，防止管理端伪造顾客消息。 */
+  ingest(actor: AuthUser, platformAccountId: string, items: IngressItem[], traceId?: string) {
+    if (this.env.nodeEnv === "production") {
+      throw new ApiException(HttpStatus.FORBIDDEN, "ingress_disabled", "生产环境不接受管理端伪造的客户消息");
+    }
+    return acceptIngressBatch(this.prisma, { platformAccountId, items, traceId }).catch((error: unknown) => {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "validation_failed", error instanceof Error ? error.message : "入库失败");
+    });
+  }
+
+  private async requireCustomer(brandId: string, id: string) {
+    const customer = await this.prisma.customer.findFirst({ where: { id, brandId } });
+    if (!customer) throw new ApiException(HttpStatus.NOT_FOUND, "not_found", "客户不存在");
+    return customer;
+  }
+
+  /**
+   * 规则副作用：打标签、值班群通知。
+   * 不在这里改会话模式，转人工仍走建议结果，避免和工作台接管抢状态。
+   */
+  private async applyRuleSideEffects(brandId: string, conversationId: string, customerId: string | null, hits: RuleHit[]) {
+    for (const hit of hits) {
+      for (const action of hit.actions) {
+        if (action.action === "add_tag" && customerId) {
+          const tag = await this.prisma.tag.upsert({
+            where: { brandId_name: { brandId, name: action.tag } },
+            create: { brandId, name: action.tag },
+            update: {},
+          });
+          await this.prisma.customerTagLink.upsert({
+            where: { customerId_tagId: { customerId, tagId: tag.id } },
+            create: { customerId, tagId: tag.id },
+            update: {},
+          });
+        }
+        if (action.action === "notify" && action.channel === "wecom") {
+          await enqueueWecomNotice(this.prisma, {
+            brandId,
+            conversationId,
+            dedupKey: `rule:${hit.ruleId}:${conversationId}:notify`,
+            platform: "规则",
+            reason: action.reason,
+            nickname: "客",
+            summary: "规则命中通知",
+            workspaceBase: this.env.corsOrigin,
+            webhookUrl: this.env.wecomWebhookUrl,
+          });
+        }
+      }
+    }
+  }
+
+  private async requireConversation(brandId: string, id: string) {
+    const conversation = await this.prisma.conversation.findFirst({ where: { id, brandId } });
+    if (!conversation) throw new ApiException(HttpStatus.NOT_FOUND, "not_found", "会话不存在");
+    return conversation;
+  }
+}
+
+function takeoverReasonFromPlan(reason: string): string {
+  if (reason === "rule_handover") return "explicit_human";
+  if (reason === "needs_price_table" || reason === "needs_sla_table") return "ai_unknown";
+  if (reason.startsWith("guard_") || reason === "model_unconfigured") return "ai_failed";
+  if (reason.startsWith("rule_")) return "explicit_human";
+  return "ai_unknown";
+}
+
+function noticeReasonFromPlan(reason: string): string {
+  if (reason === "needs_price_table") return "缺价格表，需人工确认";
+  if (reason === "needs_sla_table") return "缺时效表，需人工确认";
+  if (reason === "rule_handover") return "命中转人工词";
+  if (reason === "model_unconfigured") return "模型未配置";
+  if (reason.startsWith("guard_")) return "模型草稿未通过审核";
+  if (reason.startsWith("order_")) return "查单需人工";
+  return "AI 建议转人工";
+}
+
+/** 把订单工具结果收成可对客说的短句。金额和状态只来自工具字段。 */
+function spokenOrderPlan(grade: OrderGrade): { status: "suggestion" | "handover"; reason: string; suggestionText: string } {
+  if (grade.outcome === "full") {
+    const parts = [
+      grade.order.orderNo ? `洗衣单 ${grade.order.orderNo}` : "该洗衣单",
+      `当前状态：${grade.order.statusName}`,
+    ];
+    if (grade.order.amount) parts.push(`金额：${grade.order.amount}`);
+    if (grade.order.storeName) parts.push(`取衣门店：${grade.order.storeName}`);
+    if (grade.order.orderedAt) parts.push(`下单时间：${grade.order.orderedAt}`);
+    return { status: "suggestion", reason: "order_lookup", suggestionText: `${parts.join("，")}。` };
+  }
+  if (grade.outcome === "progress_only") {
+    return {
+      status: "suggestion",
+      reason: "order_progress_only",
+      suggestionText: `当前进度：${grade.order.statusName}。如需查看完整单号和金额，请再补充洗衣单号后 4 位。`,
+    };
+  }
+  if (grade.outcome === "need_suffix") {
+    return { status: "suggestion", reason: "order_need_suffix", suggestionText: grade.message };
+  }
+  return { status: "suggestion", reason: "order_no_match", suggestionText: grade.message };
+}

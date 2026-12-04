@@ -1,0 +1,1079 @@
+// 第一期主数据。消息、会话和出站表在 Phase 2 再加，避免把平台页面字段提前写进核心表。
+// 枚举用 text。空的外部账号保持 NULL：PostgreSQL 的唯一约束允许多个 NULL，空字符串则不行。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Brand {
+  id                   String                @id @default(uuid()) @db.Uuid
+  name                 String
+  code                 String                @unique
+  status               String                @default("active")
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  users                User[]
+  roles                Role[]
+  salesStaff           SalesStaff[]
+  stores               Store[]
+  platformAccounts     PlatformAccount[]
+  auditLogs            AuditLog[]
+  customers            Customer[]
+  conversations        Conversation[]
+  tags                 Tag[]
+  businessEvents       BusinessEvent[]
+  rpaWorkers           RpaWorker[]
+  aiReplyPolicy        AiReplyPolicy?
+  knowledgeDocuments   KnowledgeDocument[]
+  handoverWordVersions HandoverWordVersion[]
+  notifications        Notification[]
+  incidents            Incident[]
+  ruleSets             RuleSet[]
+  healthSnapshots      HealthSnapshot[]
+  knowledgeQueryLogs   KnowledgeQueryLog[]
+  promptVersions       PromptVersion[]
+  dailyReportComments  DailyReportComment[]
+  systemConfigs        SystemConfig[]
+  orderSnapshots       OrderSnapshot[]
+  reportExports        ReportExport[]
+  llmProviders         LlmProvider[]
+  llmModels            LlmModel[]
+  selectorPacks        PlatformSelectorPack[]
+  recordingSessions    PlatformRecordingSession[]
+
+  @@map("brands")
+}
+
+/// OpenAI 兼容供应商。密钥只存密文，列表接口打码。
+model LlmProvider {
+  id               String     @id @default(uuid()) @db.Uuid
+  brandId          String     @map("brand_id") @db.Uuid
+  name             String
+  baseUrl          String     @map("base_url")
+  apiKeyCiphertext String?    @map("api_key_ciphertext")
+  enabled          Boolean    @default(true)
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand            Brand      @relation(fields: [brandId], references: [id])
+  models           LlmModel[]
+
+  @@index([brandId])
+  @@map("llm_providers")
+}
+
+/// 模型用途与默认项。同一品牌同一 purpose 最多一个 is_default。
+model LlmModel {
+  id          String      @id @default(uuid()) @db.Uuid
+  brandId     String      @map("brand_id") @db.Uuid
+  providerId  String      @map("provider_id") @db.Uuid
+  modelName   String      @map("model_name")
+  purpose     String
+  inputPrice  Decimal?    @map("input_price") @db.Decimal(12, 6)
+  outputPrice Decimal?    @map("output_price") @db.Decimal(12, 6)
+  timeoutMs   Int         @default(12000) @map("timeout_ms")
+  dimensions  Int?
+  enabled     Boolean     @default(true)
+  isDefault   Boolean     @default(false) @map("is_default")
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand       Brand       @relation(fields: [brandId], references: [id])
+  provider    LlmProvider @relation(fields: [providerId], references: [id])
+
+  @@index([brandId, purpose])
+  @@index([providerId])
+  @@map("llm_models")
+}
+
+/// 报表导出任务。本地无对象存储时把 CSV 正文放 content，下载走本接口。
+model ReportExport {
+  id           String    @id @default(uuid()) @db.Uuid
+  brandId      String    @map("brand_id") @db.Uuid
+  statDate     DateTime  @map("stat_date") @db.Date
+  format       String
+  status       String
+  requestedBy  String    @map("requested_by") @db.Uuid
+  fileName     String?   @map("file_name")
+  content      String?
+  errorMessage String?   @map("error_message")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt  DateTime? @map("completed_at") @db.Timestamptz(6)
+  brand        Brand     @relation(fields: [brandId], references: [id])
+
+  @@index([brandId, createdAt])
+  @@map("report_exports")
+}
+
+/// 品牌级业务开关。密钥不进这张表。
+model SystemConfig {
+  id        String   @id @default(uuid()) @db.Uuid
+  brandId   String   @map("brand_id") @db.Uuid
+  key       String
+  value     Json
+  updatedBy String?  @map("updated_by") @db.Uuid
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand     Brand    @relation(fields: [brandId], references: [id])
+
+  @@unique([brandId, key])
+  @@map("system_configs")
+}
+
+/// 订单只读快照。不编造字段；接口没配好时不会有行。
+model OrderSnapshot {
+  id              String   @id @default(uuid()) @db.Uuid
+  brandId         String   @map("brand_id") @db.Uuid
+  conversationId  String?  @map("conversation_id") @db.Uuid
+  provider        String   @default("yl")
+  externalOrderId String?  @map("external_order_id")
+  orderNo         String?  @map("order_no")
+  statusName      String?  @map("status_name")
+  progressText    String?  @map("progress_text")
+  amount          Decimal? @db.Decimal(12, 2)
+  pickupStoreCode String?  @map("pickup_store_code")
+  returnStoreCode String?  @map("return_store_code")
+  raw             Json
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand           Brand    @relation(fields: [brandId], references: [id])
+
+  @@index([brandId, createdAt])
+  @@index([conversationId])
+  @@index([orderNo])
+  @@map("order_snapshots")
+}
+
+model NotificationRead {
+  userId         String       @map("user_id") @db.Uuid
+  notificationId String       @map("notification_id") @db.Uuid
+  readAt         DateTime     @default(now()) @map("read_at") @db.Timestamptz(6)
+  notification   Notification @relation(fields: [notificationId], references: [id])
+
+  @@id([userId, notificationId])
+  @@map("notification_reads")
+}
+
+/// 关键健康快照。磁盘、CPU 等告警读这张表，不另造数字。
+model HealthSnapshot {
+  id        String   @id @default(uuid()) @db.Uuid
+  brandId   String   @map("brand_id") @db.Uuid
+  kind      String
+  status    String
+  detail    Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand     Brand    @relation(fields: [brandId], references: [id])
+
+  @@index([brandId, kind, createdAt])
+  @@map("health_snapshots")
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique
+  description String
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  brandId     String           @map("brand_id") @db.Uuid
+  code        String
+  name        String
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand       Brand            @relation(fields: [brandId], references: [id])
+  users       UserRole[]
+  permissions RolePermission[]
+
+  @@unique([brandId, code])
+  @@map("roles")
+}
+
+model User {
+  id                    String              @id @default(uuid()) @db.Uuid
+  brandId               String              @map("brand_id") @db.Uuid
+  name                  String
+  email                 String
+  passwordHash          String              @map("password_hash")
+  status                String              @default("active")
+  /// 连续失败次数。成功登录后清零。达到 5 次则锁定 15 分钟。
+  failedLoginCount      Int                 @default(0) @map("failed_login_count")
+  lockedUntil           DateTime?           @map("locked_until") @db.Timestamptz(6)
+  lastLoginAt           DateTime?           @map("last_login_at") @db.Timestamptz(6)
+  createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand                 Brand               @relation(fields: [brandId], references: [id])
+  roles                 UserRole[]
+  refreshTokens         RefreshToken[]
+  auditLogs             AuditLog[]
+  assignedConversations Conversation[]      @relation("ConversationAssignee")
+  customerNotes         CustomerNote[]
+  knowledgeDocuments    KnowledgeDocument[]
+  takeoverTasks         TakeoverTask[]      @relation("TakeoverAssignee")
+  agentProfile          AgentProfile?
+  agentStatusLogs       AgentStatusLog[]
+  promptVersions        PromptVersion[]
+
+  @@unique([brandId, email])
+  @@map("users")
+}
+
+/// 客服当前状态。工时只统计 online 和 busy，offline 不算。
+model AgentProfile {
+  userId        String    @id @map("user_id") @db.Uuid
+  brandId       String    @map("brand_id") @db.Uuid
+  presence      String    @default("offline")
+  maxConcurrent Int       @default(10) @map("max_concurrent")
+  lastSeenAt    DateTime? @map("last_seen_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user          User      @relation(fields: [userId], references: [id])
+
+  @@index([brandId, presence])
+  @@map("agent_profiles")
+}
+
+model AgentStatusLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  fromPresence String?  @map("from_presence")
+  toPresence   String   @map("to_presence")
+  changedAt    DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+  user         User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, changedAt])
+  @@map("agent_status_logs")
+}
+
+model UserRole {
+  userId String @map("user_id") @db.Uuid
+  roleId String @map("role_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id])
+  role   Role   @relation(fields: [roleId], references: [id])
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id") @db.Uuid
+  permissionId String     @map("permission_id") @db.Uuid
+  role         Role       @relation(fields: [roleId], references: [id])
+  permission   Permission @relation(fields: [permissionId], references: [id])
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@map("refresh_tokens")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  brandId     String   @map("brand_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String
+  objectType  String   @map("object_type")
+  objectId    String?  @map("object_id")
+  summary     Json
+  ip          String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand       Brand    @relation(fields: [brandId], references: [id])
+  actor       User?    @relation(fields: [actorUserId], references: [id])
+
+  @@index([brandId, createdAt])
+  @@map("audit_logs")
+}
+
+model SalesStaff {
+  id          String   @id @default(uuid()) @db.Uuid
+  brandId     String   @map("brand_id") @db.Uuid
+  name        String
+  phoneCipher String?  @map("phone_cipher")
+  phoneHmac   String?  @map("phone_hmac")
+  phoneMask   String?  @map("phone_mask")
+  status      String   @default("active")
+  remark      String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand       Brand    @relation(fields: [brandId], references: [id])
+  stores      Store[]
+
+  @@index([brandId, status])
+  @@map("sales_staff")
+}
+
+model Store {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  brandId            String                 @map("brand_id") @db.Uuid
+  storeCode          String                 @map("store_code")
+  name               String
+  address            String
+  contactName        String?                @map("contact_name")
+  contactPhoneCipher String?                @map("contact_phone_cipher")
+  contactPhoneHmac   String?                @map("contact_phone_hmac")
+  contactPhoneMask   String?                @map("contact_phone_mask")
+  region             String?
+  status             String                 @default("active")
+  openedOn           DateTime?              @map("opened_on") @db.Date
+  salesStaffId       String?                @map("sales_staff_id") @db.Uuid
+  remark             String?
+  businessHours      Json?                  @map("business_hours")
+  closedAt           DateTime?              @map("closed_at") @db.Timestamptz(6)
+  lat                Decimal?               @db.Decimal(9, 6)
+  lng                Decimal?               @db.Decimal(9, 6)
+  pickupNotice       String?                @map("pickup_notice")
+  /// 洗衣 SaaS 门店主键。全部订单接口的 storeId 靠它绑定，不靠店名模糊匹配。
+  saasStoreId        String?                @unique @map("saas_store_id")
+  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand              Brand                  @relation(fields: [brandId], references: [id])
+  salesStaff         SalesStaff?            @relation(fields: [salesStaffId], references: [id])
+  nameChanges        StoreNameChange[]
+  accountLinks       PlatformAccountStore[]
+  products           PlatformProduct[]
+  conversations      Conversation[]
+
+  @@unique([brandId, storeCode])
+  @@index([brandId, status])
+  @@index([region])
+  @@map("stores")
+}
+
+model StoreNameChange {
+  id        String   @id @default(uuid()) @db.Uuid
+  storeId   String   @map("store_id") @db.Uuid
+  oldName   String   @map("old_name")
+  newName   String   @map("new_name")
+  changedAt DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+  store     Store    @relation(fields: [storeId], references: [id])
+
+  @@map("store_name_changes")
+}
+
+model Platform {
+  id        String                     @id @default(uuid()) @db.Uuid
+  code      String                     @unique
+  name      String
+  /// builtin：代码适配器；recorded：录制选择器包。
+  source    String                     @default("builtin")
+  createdAt DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  accounts  PlatformAccount[]
+  selectorPacks PlatformSelectorPack[]
+  recordingSessions PlatformRecordingSession[]
+
+  @@map("platforms")
+}
+
+/// 录制得到的选择器包。document 只含 CSS 等结构化字段，不含可执行脚本。
+model PlatformSelectorPack {
+  id          String    @id @default(uuid()) @db.Uuid
+  brandId     String    @map("brand_id") @db.Uuid
+  platformId  String    @map("platform_id") @db.Uuid
+  versionNo   Int       @map("version_no")
+  status      String    @default("draft")
+  document    Json
+  testReport  Json?     @map("test_report")
+  createdBy   String?   @map("created_by") @db.Uuid
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  publishedBy String?   @map("published_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand       Brand     @relation(fields: [brandId], references: [id])
+  platform    Platform  @relation(fields: [platformId], references: [id])
+
+  @@unique([brandId, platformId, versionNo])
+  @@index([brandId, platformId, status])
+  @@map("platform_selector_packs")
+}
+
+/// 边端录制会话：按槽位引导点击，生成草稿 pack。
+model PlatformRecordingSession {
+  id           String    @id @default(uuid()) @db.Uuid
+  brandId      String    @map("brand_id") @db.Uuid
+  platformId   String    @map("platform_id") @db.Uuid
+  workerId     String?   @map("worker_id") @db.Uuid
+  status       String    @default("open")
+  currentSlot  String?   @map("current_slot")
+  skipOptional Boolean   @default(false) @map("skip_optional")
+  captured     Json      @default("{}")
+  pageUrl      String?   @map("page_url")
+  urlPatterns  String[]  @default([]) @map("url_patterns")
+  packId       String?   @map("pack_id") @db.Uuid
+  createdBy    String?   @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand        Brand     @relation(fields: [brandId], references: [id])
+  platform     Platform  @relation(fields: [platformId], references: [id])
+
+  @@index([brandId, status])
+  @@index([workerId, status])
+  @@map("platform_recording_sessions")
+}
+
+model PlatformAccount {
+  id                  String                     @id @default(uuid()) @db.Uuid
+  brandId             String                     @map("brand_id") @db.Uuid
+  platformId          String                     @map("platform_id") @db.Uuid
+  name                String
+  externalAccount     String?                    @map("external_account")
+  automationStatus    String                     @default("paused") @map("automation_status")
+  statusReason        String?                    @map("status_reason")
+  /// 实际能否发送以账号租约为准。这里只是登记这台账号希望落在哪台边端。
+  boundWorkerId       String?                    @map("bound_worker_id") @db.Uuid
+  lastLoginOkAt       DateTime?                  @map("last_login_ok_at") @db.Timestamptz(6)
+  selectorPackVersion String?                    @map("selector_pack_version")
+  createdAt           DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand               Brand                      @relation(fields: [brandId], references: [id])
+  platform            Platform                   @relation(fields: [platformId], references: [id])
+  stores              PlatformAccountStore[]
+  products            PlatformProduct[]
+  identities          CustomerPlatformIdentity[]
+  conversations       Conversation[]
+  messages            Message[]
+  boundWorker         RpaWorker?                 @relation("BoundWorker", fields: [boundWorkerId], references: [id])
+  sessionLease        AccountSessionLease?
+  rpaTasks            RpaTask[]
+
+  @@unique([platformId, externalAccount])
+  @@index([automationStatus])
+  @@index([boundWorkerId])
+  @@map("platform_accounts")
+}
+
+model PlatformAccountStore {
+  accountId String          @map("account_id") @db.Uuid
+  storeId   String          @map("store_id") @db.Uuid
+  weight    Int             @default(0)
+  /// 候选门店只给工作台提示。禁止写入会话的 store_id。
+  approved  Boolean         @default(false)
+  account   PlatformAccount @relation(fields: [accountId], references: [id])
+  store     Store           @relation(fields: [storeId], references: [id])
+
+  @@id([accountId, storeId])
+  @@map("platform_account_stores")
+}
+
+model PlatformProduct {
+  id                String          @id @default(uuid()) @db.Uuid
+  platformAccountId String          @map("platform_account_id") @db.Uuid
+  externalProductId String          @map("external_product_id")
+  name              String
+  storeId           String?         @map("store_id") @db.Uuid
+  reviewStatus      String          @default("draft") @map("review_status")
+  reviewedBy        String?         @map("reviewed_by") @db.Uuid
+  reviewedAt        DateTime?       @map("reviewed_at") @db.Timestamptz(6)
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  account           PlatformAccount @relation(fields: [platformAccountId], references: [id])
+  store             Store?          @relation(fields: [storeId], references: [id])
+
+  @@unique([platformAccountId, externalProductId])
+  @@index([storeId])
+  @@index([reviewStatus])
+  @@map("platform_products")
+}
+
+/// 品牌视角的客户。平台身份另表保存，不能只靠昵称把两个人并成一个。
+model Customer {
+  id                   String                     @id @default(uuid()) @db.Uuid
+  brandId              String                     @map("brand_id") @db.Uuid
+  customerNo           String                     @unique @map("customer_no")
+  displayName          String                     @map("display_name")
+  verifiedPhoneCipher  String?                    @map("verified_phone_cipher")
+  verifiedPhoneHmac    String?                    @map("verified_phone_hmac")
+  status               String                     @default("active")
+  mergedIntoCustomerId String?                    @map("merged_into_customer_id") @db.Uuid
+  firstInboundAt       DateTime?                  @map("first_inbound_at") @db.Timestamptz(6)
+  lastInboundAt        DateTime?                  @map("last_inbound_at") @db.Timestamptz(6)
+  createdAt            DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand                Brand                      @relation(fields: [brandId], references: [id])
+  mergedInto           Customer?                  @relation("CustomerMerge", fields: [mergedIntoCustomerId], references: [id])
+  mergedFrom           Customer[]                 @relation("CustomerMerge")
+  identities           CustomerPlatformIdentity[]
+  conversations        Conversation[]
+  messages             Message[]
+  notes                CustomerNote[]
+  tags                 CustomerTagLink[]
+
+  @@index([verifiedPhoneHmac])
+  @@index([lastInboundAt])
+  @@map("customers")
+}
+
+model CustomerPlatformIdentity {
+  id                  String          @id @default(uuid()) @db.Uuid
+  customerId          String          @map("customer_id") @db.Uuid
+  platformAccountId   String          @map("platform_account_id") @db.Uuid
+  platformCustomerKey String          @map("platform_customer_key")
+  keySource           String          @map("key_source")
+  confidence          Decimal         @db.Decimal(4, 3)
+  identityStatus      String          @map("identity_status")
+  nickname            String?
+  avatarObjectKey     String?         @map("avatar_object_key")
+  profileRaw          Json?           @map("profile_raw")
+  firstInboundAt      DateTime?       @map("first_inbound_at") @db.Timestamptz(6)
+  lastSeenAt          DateTime?       @map("last_seen_at") @db.Timestamptz(6)
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  customer            Customer        @relation(fields: [customerId], references: [id])
+  account             PlatformAccount @relation(fields: [platformAccountId], references: [id])
+  conversations       Conversation[]
+
+  @@unique([platformAccountId, platformCustomerKey])
+  @@index([customerId])
+  @@index([identityStatus])
+  @@map("customer_platform_identities")
+}
+
+model Tag {
+  id        String            @id @default(uuid()) @db.Uuid
+  brandId   String            @map("brand_id") @db.Uuid
+  name      String
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand     Brand             @relation(fields: [brandId], references: [id])
+  customers CustomerTagLink[]
+
+  @@unique([brandId, name])
+  @@map("tags")
+}
+
+model CustomerTagLink {
+  customerId String   @map("customer_id") @db.Uuid
+  tagId      String   @map("tag_id") @db.Uuid
+  createdBy  String?  @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  customer   Customer @relation(fields: [customerId], references: [id])
+  tag        Tag      @relation(fields: [tagId], references: [id])
+
+  @@id([customerId, tagId])
+  @@map("customer_tag_links")
+}
+
+model CustomerNote {
+  id         String   @id @default(uuid()) @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  body       String
+  createdBy  String?  @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  customer   Customer @relation(fields: [customerId], references: [id])
+  author     User?    @relation(fields: [createdBy], references: [id])
+
+  @@index([customerId, createdAt])
+  @@map("customer_notes")
+}
+
+model Conversation {
+  id                      String                   @id @default(uuid()) @db.Uuid
+  brandId                 String                   @map("brand_id") @db.Uuid
+  platformAccountId       String                   @map("platform_account_id") @db.Uuid
+  customerId              String                   @map("customer_id") @db.Uuid
+  identityId              String                   @map("identity_id") @db.Uuid
+  platformConversationKey String                   @map("platform_conversation_key")
+  identityStatus          String                   @map("identity_status")
+  lifecycle               String                   @default("open")
+  serviceMode             String                   @default("ai") @map("service_mode")
+  resolution              String?
+  closeReason             String?                  @map("close_reason")
+  /// 客户再次发消息时怎么打开：ai、human、manual_only。不使用暂停状态。
+  reopenPolicy            String                   @default("ai") @map("reopen_policy")
+  assigneeUserId          String?                  @map("assignee_user_id") @db.Uuid
+  storeId                 String?                  @map("store_id") @db.Uuid
+  storeBindSource         String                   @default("none") @map("store_bind_source")
+  storeBindConfidence     String                   @default("none") @map("store_bind_confidence")
+  version                 Int                      @default(1)
+  lastSeq                 BigInt                   @default(0) @map("last_seq")
+  lastMessageAt           DateTime?                @map("last_message_at") @db.Timestamptz(6)
+  lastInboundAt           DateTime?                @map("last_inbound_at") @db.Timestamptz(6)
+  summaryText             String?                  @map("summary_text")
+  createdAt               DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand                   Brand                    @relation(fields: [brandId], references: [id])
+  account                 PlatformAccount          @relation(fields: [platformAccountId], references: [id])
+  customer                Customer                 @relation(fields: [customerId], references: [id])
+  identity                CustomerPlatformIdentity @relation(fields: [identityId], references: [id])
+  assignee                User?                    @relation("ConversationAssignee", fields: [assigneeUserId], references: [id])
+  store                   Store?                   @relation(fields: [storeId], references: [id])
+  messages                Message[]
+  stateLogs               ConversationStateLog[]
+  reads                   ConversationRead[]
+  takeovers               TakeoverTask[]
+  aiRuns                  AiRun[]
+
+  @@index([serviceMode, lastInboundAt])
+  @@index([assigneeUserId, lifecycle])
+  @@index([storeId])
+  @@index([customerId])
+  @@map("conversations")
+}
+
+/// 一轮建议。这一阶段的 status 只有 suggestion、handover、skipped，不写出站消息。
+model AiRun {
+  id               String       @id @default(uuid()) @db.Uuid
+  conversationId   String       @map("conversation_id") @db.Uuid
+  triggerMessageId String       @map("trigger_message_id") @db.Uuid
+  purpose          String       @default("suggestion")
+  status           String
+  reason           String
+  suggestionText   String?      @map("suggestion_text")
+  /// 影子对照。true 表示如果闸门打开，这句会被准备发送。现在闸门始终关闭。
+  wouldAutoSend    Boolean      @default(false) @map("would_auto_send")
+  adopted          Boolean?     @map("adopted")
+  priceFlagged     Boolean      @default(false) @map("price_flagged")
+  promptVersionId  String?      @map("prompt_version_id") @db.Uuid
+  modelName        String?      @map("model_name")
+  promptTokens     Int?         @map("prompt_tokens")
+  completionTokens Int?         @map("completion_tokens")
+  guardResult      Json?        @map("guard_result")
+  citedChunkIds    String[]     @default([]) @map("cited_chunk_ids") @db.Uuid
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  conversation     Conversation @relation(fields: [conversationId], references: [id])
+
+  @@unique([conversationId, triggerMessageId])
+  @@index([conversationId, createdAt])
+  @@index([status, createdAt])
+  @@map("ai_runs")
+}
+
+/// 日报 LLM 评论文本。不参与任何数字计算，缺评论时留空。
+model DailyReportComment {
+  id              String   @id @default(uuid()) @db.Uuid
+  brandId         String   @map("brand_id") @db.Uuid
+  statDate        DateTime @map("stat_date") @db.Timestamptz(6)
+  body            String
+  promptVersionId String?  @map("prompt_version_id") @db.Uuid
+  modelName       String?  @map("model_name")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand           Brand    @relation(fields: [brandId], references: [id])
+
+  @@unique([brandId, statDate])
+  @@map("daily_report_comments")
+}
+
+model ConversationStateLog {
+  id             String       @id @default(uuid()) @db.Uuid
+  conversationId String       @map("conversation_id") @db.Uuid
+  fromLifecycle  String?      @map("from_lifecycle")
+  toLifecycle    String       @map("to_lifecycle")
+  fromMode       String?      @map("from_mode")
+  toMode         String       @map("to_mode")
+  reasonCode     String       @map("reason_code")
+  operatorId     String?      @map("operator_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+
+  @@index([conversationId, createdAt])
+  @@map("conversation_state_logs")
+}
+
+model ConversationRead {
+  userId         String       @map("user_id") @db.Uuid
+  conversationId String       @map("conversation_id") @db.Uuid
+  lastReadSeq    BigInt       @default(0) @map("last_read_seq")
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+
+  @@id([userId, conversationId])
+  @@map("conversation_reads")
+}
+
+model Message {
+  id                      String          @id @default(uuid()) @db.Uuid
+  conversationId          String          @map("conversation_id") @db.Uuid
+  platformAccountId       String          @map("platform_account_id") @db.Uuid
+  platformMessageId       String?         @map("platform_message_id")
+  platformConversationKey String          @map("platform_conversation_key")
+  customerId              String?         @map("customer_id") @db.Uuid
+  direction               String
+  senderType              String          @map("sender_type")
+  senderUserId            String?         @map("sender_user_id") @db.Uuid
+  messageType             String          @map("message_type")
+  contentText             String?         @map("content_text")
+  contentNormalized       String?         @map("content_normalized")
+  seq                     BigInt
+  dedupFingerprint        String          @map("dedup_fingerprint")
+  replyToMessageId        String?         @map("reply_to_message_id") @db.Uuid
+  expiresAt               DateTime?       @map("expires_at") @db.Timestamptz(6)
+  cancelReason            String?         @map("cancel_reason")
+  deliveryStatus          String          @map("delivery_status")
+  platformSentAt          DateTime?       @map("platform_sent_at") @db.Timestamptz(6)
+  timePrecision           String?         @map("time_precision")
+  receivedAt              DateTime        @map("received_at") @db.Timestamptz(6)
+  idempotencyKey          String?         @map("idempotency_key")
+  attemptCount            Int             @default(0) @map("attempt_count")
+  lastErrorCode           String?         @map("last_error_code")
+  /// 开始占坑的时间。20 秒内同一句不再点发送。和出站指令的 expires_at 不是一回事。
+  claimedAt               DateTime?       @map("claimed_at") @db.Timestamptz(6)
+  identityConfidence      Decimal?        @map("identity_confidence") @db.Decimal(4, 3)
+  rawPayload              Json?           @map("raw_payload")
+  traceId                 String?         @map("trace_id")
+  revokedAt               DateTime?       @map("revoked_at") @db.Timestamptz(6)
+  createdAt               DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  conversation            Conversation    @relation(fields: [conversationId], references: [id])
+  account                 PlatformAccount @relation(fields: [platformAccountId], references: [id])
+  customer                Customer?       @relation(fields: [customerId], references: [id])
+  rpaTasks                RpaTask[]
+
+  @@unique([conversationId, seq])
+  @@index([dedupFingerprint])
+  @@index([conversationId, seq])
+  @@map("messages")
+}
+
+model TakeoverTask {
+  id               String       @id @default(uuid()) @db.Uuid
+  conversationId   String       @map("conversation_id") @db.Uuid
+  reasonCode       String       @map("reason_code")
+  status           String       @default("waiting")
+  assignedBy       String?      @map("assigned_by") @db.Uuid
+  priority         Int          @default(100)
+  assigneeUserId   String?      @map("assignee_user_id") @db.Uuid
+  claimedAt        DateTime?    @map("claimed_at") @db.Timestamptz(6)
+  completedAt      DateTime?    @map("completed_at") @db.Timestamptz(6)
+  completionAction String?      @map("completion_action")
+  triggerMessageId String?      @map("trigger_message_id") @db.Uuid
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  conversation     Conversation @relation(fields: [conversationId], references: [id])
+  assignee         User?        @relation("TakeoverAssignee", fields: [assigneeUserId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([assigneeUserId, status])
+  @@map("takeover_tasks")
+}
+
+/// 报表只从这张追加表汇总。消息编号放 payload，避免和消息表做外键。
+model BusinessEvent {
+  id                  String   @id @default(uuid()) @db.Uuid
+  eventName           String   @map("event_name")
+  occurredAt          DateTime @map("occurred_at") @db.Timestamptz(6)
+  statDate            DateTime @map("stat_date") @db.Date
+  brandId             String   @map("brand_id") @db.Uuid
+  platformCode        String?  @map("platform_code")
+  platformAccountId   String?  @map("platform_account_id") @db.Uuid
+  conversationId      String?  @map("conversation_id") @db.Uuid
+  customerId          String?  @map("customer_id") @db.Uuid
+  platformCustomerKey String?  @map("platform_customer_key")
+  identityStatus      String?  @map("identity_status")
+  storeId             String?  @map("store_id") @db.Uuid
+  storeBindSource     String?  @map("store_bind_source")
+  agentUserId         String?  @map("agent_user_id") @db.Uuid
+  payload             Json
+  brand               Brand    @relation(fields: [brandId], references: [id])
+
+  @@index([statDate, eventName])
+  @@index([conversationId])
+  @@map("business_events")
+}
+
+/// 一台生产边端，外加一台停用的冷备。两台同时在线会双发。
+model RpaWorker {
+  id                  String                @id @default(uuid()) @db.Uuid
+  brandId             String                @map("brand_id") @db.Uuid
+  /// primary 是正在使用的那台。standby 保持停用，换机前不能签发凭证。
+  code                String
+  name                String
+  role                String                @default("active")
+  hostname            String                @default("")
+  version             String                @default("")
+  desiredVersion      String                @default("") @map("desired_version")
+  /// online / offline / disabled。心跳超过 30 秒时，读取接口改记为 offline。
+  status              String                @default("offline")
+  enrollmentTokenHash String?               @map("enrollment_token_hash")
+  credentialHash      String?               @map("credential_hash")
+  lastHeartbeatAt     DateTime?             @map("last_heartbeat_at") @db.Timestamptz(6)
+  cpuPercent          Decimal?              @map("cpu_percent") @db.Decimal(5, 2)
+  memoryPercent       Decimal?              @map("memory_percent") @db.Decimal(5, 2)
+  contractVersion     String                @default("") @map("contract_version")
+  /// 契约版本对不上时仍接收心跳和入站，但不再下发发送任务。
+  sendTasksAccepted   Boolean               @default(false) @map("send_tasks_accepted")
+  snapshot            Json                  @default("{}")
+  createdAt           DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand               Brand                 @relation(fields: [brandId], references: [id])
+  boundAccounts       PlatformAccount[]     @relation("BoundWorker")
+  leases              AccountSessionLease[]
+  tasks               RpaTask[]
+
+  @@unique([brandId, code])
+  @@index([status])
+  @@map("rpa_workers")
+}
+
+/// 一个平台账号同时只有一个持有者。租约 60 秒，边端靠心跳续约。
+model AccountSessionLease {
+  platformAccountId String          @id @map("platform_account_id") @db.Uuid
+  workerId          String          @map("worker_id") @db.Uuid
+  leaseExpiresAt    DateTime        @map("lease_expires_at") @db.Timestamptz(6)
+  acquiredAt        DateTime        @map("acquired_at") @db.Timestamptz(6)
+  account           PlatformAccount @relation(fields: [platformAccountId], references: [id])
+  worker            RpaWorker       @relation(fields: [workerId], references: [id])
+
+  @@index([workerId])
+  @@map("account_session_leases")
+}
+
+/// 发送任务留在领到它的那台边端上。租约过期也不改派到另一台机器。
+model RpaTask {
+  id                  String          @id @default(uuid()) @db.Uuid
+  platformAccountId   String          @map("platform_account_id") @db.Uuid
+  workerId            String?         @map("worker_id") @db.Uuid
+  messageId           String?         @map("message_id") @db.Uuid
+  taskType            String          @map("task_type")
+  payload             Json
+  idempotencyKey      String?         @map("idempotency_key")
+  status              String          @default("pending")
+  attemptCount        Int             @default(0) @map("attempt_count")
+  leaseExpiresAt      DateTime?       @map("lease_expires_at") @db.Timestamptz(6)
+  errorCode           String?         @map("error_code")
+  screenshotObjectKey String?         @map("screenshot_object_key")
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  account             PlatformAccount @relation(fields: [platformAccountId], references: [id])
+  worker              RpaWorker?      @relation(fields: [workerId], references: [id])
+  message             Message?        @relation(fields: [messageId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([platformAccountId, status])
+  @@map("rpa_tasks")
+}
+
+/// 试运行开关。whitelist 只让名单里的昵称进入 AI，名单外不入库也不转人工。all 才是全部客户。
+model AiReplyPolicy {
+  brandId   String                  @id @map("brand_id") @db.Uuid
+  audience  String                  @default("whitelist")
+  updatedAt DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand     Brand                   @relation(fields: [brandId], references: [id])
+  entries   AiReplyWhitelistEntry[]
+
+  @@map("ai_reply_policies")
+}
+
+model AiReplyWhitelistEntry {
+  id        String        @id @default(uuid()) @db.Uuid
+  brandId   String        @map("brand_id") @db.Uuid
+  name      String
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  policy    AiReplyPolicy @relation(fields: [brandId], references: [brandId])
+
+  @@unique([brandId, name])
+  @@map("ai_reply_whitelist")
+}
+
+/// 知识正文先以草稿版本保存。切片和向量等检索阶段再加，避免没审核的价格被当成已发布。
+model KnowledgeDocument {
+  id             String                     @id @default(uuid()) @db.Uuid
+  brandId        String                     @map("brand_id") @db.Uuid
+  category       String
+  title          String
+  sourceFilename String?                    @map("source_filename")
+  objectKey      String?                    @map("object_key")
+  mime           String?
+  /// uploaded 表示正文已收下，还没有切成可检索的片段。
+  status         String                     @default("uploaded")
+  createdBy      String                     @map("created_by") @db.Uuid
+  createdAt      DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand          Brand                      @relation(fields: [brandId], references: [id])
+  author         User                       @relation(fields: [createdBy], references: [id])
+  versions       KnowledgeDocumentVersion[]
+
+  @@index([brandId, status])
+  @@map("knowledge_documents")
+}
+
+model KnowledgeDocumentVersion {
+  id          String            @id @default(uuid()) @db.Uuid
+  documentId  String            @map("document_id") @db.Uuid
+  versionNo   Int               @map("version_no")
+  status      String            @default("draft")
+  validFrom   DateTime?         @map("valid_from") @db.Timestamptz(6)
+  validTo     DateTime?         @map("valid_to") @db.Timestamptz(6)
+  publishedAt DateTime?         @map("published_at") @db.Timestamptz(6)
+  publishedBy String?           @map("published_by") @db.Uuid
+  bodyText    String            @map("body_text")
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  document    KnowledgeDocument @relation(fields: [documentId], references: [id])
+  chunks      KnowledgeChunk[]
+
+  @@unique([documentId, versionNo])
+  @@index([status])
+  @@map("knowledge_document_versions")
+}
+
+/// 只有 searchable 且所属版本已发布的片段能被检索。向量列维度与当前嵌入模型一致。
+model KnowledgeChunk {
+  id             String                       @id @default(uuid()) @db.Uuid
+  versionId      String                       @map("version_id") @db.Uuid
+  seq            Int
+  bodyText       String                       @map("body_text")
+  searchable     Boolean                      @default(true)
+  /// pgvector。读写走 raw SQL，Prisma 只声明列存在。
+  embedding      Unsupported("vector(1024)")?
+  embeddingModel String?                      @map("embedding_model")
+  version        KnowledgeDocumentVersion     @relation(fields: [versionId], references: [id])
+
+  @@unique([versionId, seq])
+  @@index([searchable])
+  @@map("knowledge_chunks")
+}
+
+/// Prompt 版本。同一用途同一时间只有一个 active。
+model PromptVersion {
+  id          String    @id @default(uuid()) @db.Uuid
+  brandId     String    @map("brand_id") @db.Uuid
+  purpose     String
+  versionNo   Int       @map("version_no")
+  body        String
+  status      String    @default("draft")
+  createdBy   String?   @map("created_by") @db.Uuid
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  publishedBy String?   @map("published_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand       Brand     @relation(fields: [brandId], references: [id])
+  author      User?     @relation(fields: [createdBy], references: [id])
+
+  @@unique([brandId, purpose, versionNo])
+  @@index([brandId, purpose, status])
+  @@map("prompt_versions")
+}
+
+/// 检索日志。未命中列表按这里的 hit=false 聚类，不另造数字。
+model KnowledgeQueryLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  brandId        String   @map("brand_id") @db.Uuid
+  conversationId String?  @map("conversation_id") @db.Uuid
+  queryText      String   @map("query_text")
+  hit            Boolean
+  topScore       Decimal? @map("top_score") @db.Decimal(8, 4)
+  chunkIds       String[] @default([]) @map("chunk_ids") @db.Uuid
+  scoreDetail    Json?    @map("score_detail")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand          Brand    @relation(fields: [brandId], references: [id])
+
+  @@index([brandId, createdAt])
+  @@index([brandId, hit, createdAt])
+  @@map("knowledge_query_logs")
+}
+
+/// 规则 JSON 按版本保存。只有 published 参与判断。发布后通过 Redis 通知各进程刷新。
+model RuleSet {
+  id          String    @id @default(uuid()) @db.Uuid
+  brandId     String    @map("brand_id") @db.Uuid
+  name        String    @default("default")
+  versionNo   Int       @map("version_no")
+  status      String    @default("draft")
+  document    Json
+  createdBy   String?   @map("created_by") @db.Uuid
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  publishedBy String?   @map("published_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand       Brand     @relation(fields: [brandId], references: [id])
+
+  @@unique([brandId, name, versionNo])
+  @@index([brandId, name, status])
+  @@map("rule_sets")
+}
+
+/// 转人工词表按版本保存。只有 status=published 的那一版参与建议。草稿可以先写着。
+model HandoverWordVersion {
+  id          String    @id @default(uuid()) @db.Uuid
+  brandId     String    @map("brand_id") @db.Uuid
+  versionNo   Int       @map("version_no")
+  status      String    @default("draft")
+  words       String[]
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  publishedBy String?   @map("published_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand       Brand     @relation(fields: [brandId], references: [id])
+
+  @@unique([brandId, versionNo])
+  @@index([brandId, status])
+  @@map("handover_word_versions")
+}
+
+/// 业务通知。同一 dedup_key 加渠道只留一条。正文里的昵称只有首字。
+model Notification {
+  id           String                 @id @default(uuid()) @db.Uuid
+  brandId      String                 @map("brand_id") @db.Uuid
+  dedupKey     String                 @map("dedup_key")
+  channel      String
+  templateCode String                 @map("template_code")
+  payload      Json
+  status       String
+  createdAt    DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand        Brand                  @relation(fields: [brandId], references: [id])
+  deliveries   NotificationDelivery[]
+  reads        NotificationRead[]
+
+  @@unique([dedupKey, channel])
+  @@index([brandId, createdAt])
+  @@map("notifications")
+}
+
+/// 一次投递一条。没配 Webhook 时 status 是 unsent，不表示群里已经看到。
+model NotificationDelivery {
+  id             String       @id @default(uuid()) @db.Uuid
+  notificationId String       @map("notification_id") @db.Uuid
+  attempt        Int
+  status         String
+  responseCode   String?      @map("response_code")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  notification   Notification @relation(fields: [notificationId], references: [id])
+
+  @@index([notificationId, attempt])
+  @@map("notification_deliveries")
+}
+
+/// 未关闭的同一对象、同一类型只保留一张单。心跳恢复也不自动关掉。
+model Incident {
+  id           String          @id @default(uuid()) @db.Uuid
+  brandId      String          @map("brand_id") @db.Uuid
+  dedupKey     String          @map("dedup_key")
+  incidentType String          @map("incident_type")
+  severity     String
+  status       String          @default("open")
+  title        String
+  resourceType String          @map("resource_type")
+  resourceId   String          @map("resource_id")
+  openedAt     DateTime        @default(now()) @map("opened_at") @db.Timestamptz(6)
+  resolvedAt   DateTime?       @map("resolved_at") @db.Timestamptz(6)
+  resolveNote  String?         @map("resolve_note")
+  brand        Brand           @relation(fields: [brandId], references: [id])
+  events       IncidentEvent[]
+
+  @@index([brandId, status])
+  @@index([dedupKey, status])
+  @@map("incidents")
+}
+
+model IncidentEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  incidentId String   @map("incident_id") @db.Uuid
+  kind       String
+  message    String
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  incident   Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId, createdAt])
+  @@map("incident_events")
+}

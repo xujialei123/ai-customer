@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { customerIdentity, meituanIngressItems, nextMeituanOpen, receivedAtFromMeituan, type VisibleBubble } from "./transcript";
+
+const now = new Date("2026-11-27T08:50:00.000Z");
+
+test("头像里的用户号作为稳定客户键", () => {
+  const identity = customerIdentity("https://img.meituan.net/avatar/u34088abc.jpg", "AXw710416874");
+  assert.equal(identity.level, "strong");
+  assert.equal(identity.key, "mt-user:u34088abc");
+});
+
+test("没有用户号时只按昵称暂记", () => {
+  const identity = customerIdentity("", "AXw710416874");
+  assert.equal(identity.level, "nickname_only");
+  assert.equal(identity.conversationKey, "nick:AXw710416874");
+});
+
+test("气泡按时间从旧到新，平台消息号相同只留一条", () => {
+  const bubbles: VisibleBubble[] = [
+    bubble("2", "right", "16:48:52", "亲爱的正常洗护周期为5-7天 已读"),
+    bubble("1", "left", "16:48:36", "是否免费上门取送？"),
+    bubble("1", "left", "16:48:36", "是否免费上门取送？"),
+    bubble("sep_1_before_0", "left", "", ""),
+  ];
+  const items = meituanIngressItems({ bubbles, now });
+  assert.deepEqual(items.map((item) => item.platformMessageId), ["1", "2"]);
+  assert.equal(items[0].direction, "in");
+  assert.equal(items[0].senderType, "customer");
+  assert.equal(items[1].direction, "out");
+  assert.equal(items[1].senderType, "human");
+  assert.equal(items[1].contentText.includes("已读"), false);
+  assert.equal(items[0].platformConversationKey, "mt-user:u34088abc");
+});
+
+test("左侧出现两个顾客时整段不入库，避免串会话", () => {
+  const bubbles = [
+    bubble("1", "left", "16:48:36", "在吗"),
+    { ...bubble("2", "left", "16:49:00", "你好"), nickname: "另一个人" },
+  ];
+  assert.equal(meituanIngressItems({ bubbles, now }).length, 0);
+});
+
+test("带月日的时间用上海时区，只有钟点算今天", () => {
+  assert.equal(receivedAtFromMeituan("16:48:36", now).toISOString(), "2026-11-27T08:48:36.000Z");
+  assert.equal(receivedAtFromMeituan("7月28日 13:28:32", now).toISOString(), "2026-07-28T05:28:32.000Z");
+});
+
+test("白名单外的待回复不点开，冷却没到也不点", () => {
+  const rows = [
+    { name: "上岸版小帆", unread: 1, pendingReply: true },
+    { name: "AXw710416874", unread: 0, pendingReply: true },
+  ];
+  assert.equal(nextMeituanOpen({
+    rows,
+    openCustomer: "",
+    audience: "whitelist",
+    names: ["AXw710416874"],
+    now: 70_000,
+    lastOpenAt: 0,
+    cooldownMs: 60_000,
+  }), "AXw710416874");
+  assert.equal(nextMeituanOpen({
+    rows,
+    openCustomer: "AXw710416874",
+    audience: "whitelist",
+    names: ["AXw710416874"],
+    now: 70_000,
+    lastOpenAt: 0,
+    cooldownMs: 60_000,
+  }), null);
+  assert.equal(nextMeituanOpen({
+    rows,
+    openCustomer: "",
+    audience: "whitelist",
+    names: ["AXw710416874"],
+    now: 70_000,
+    lastOpenAt: 69_000,
+    cooldownMs: 60_000,
+  }), null);
+});
+
+function bubble(messageId: string, side: "left" | "right", timeText: string, text: string): VisibleBubble {
+  return {
+    messageId,
+    side,
+    nickname: "AXw710416874",
+    timeText,
+    text,
+    avatarUrl: side === "left" ? "https://img.meituan.net/avatar/u34088abc.jpg" : "",
+  };
+}

@@ -1,0 +1,781 @@
+/**
+ * 本机边端。同一台电脑上第二个进程直接退出。
+ * 启动时读取仓库根目录的 .env，单独重启这个进程也能带上边端令牌。
+ * 启动时拉起专用 Chrome，打开美团经营宝和抖音来客，再通过 127.0.0.1:18800 附着。
+ * 每 5 秒读一次：先美团，还有未读就不切抖音。
+ * 仅当云端 auto_send=true（白名单自测）时才拉发送任务并点发送。不填写平台密码。
+ */
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadDotEnv } from "./load-env";
+
+loadDotEnv();
+import {
+  hasDuplicateNames,
+  listNeedsAttention,
+  planPatrol,
+  replyNameListed,
+  summarizePlatform,
+  type PageState,
+} from "@aic/contracts";
+import {
+  chromeProfileDir,
+  DOUYIN_HOME_URL,
+  ensureDebugChrome,
+  isDouyinEntryUrl,
+  isDouyinWorkbenchUrl,
+  isMeituanEntryUrl,
+  preferredDouyinUrl,
+  MEITUAN_WORKBENCH_URL,
+  readDouyinWorkbenchUrl,
+  writeDouyinWorkbenchUrl,
+} from "./browser/launch-chrome";
+import { openDouyinSession, readDouyinThread } from "./adapters/douyin/read-thread";
+import { douyinIngressItems, nextDouyinOpen } from "./adapters/douyin/transcript";
+import {
+  ackSendTask,
+  postMeituanMessages,
+  postProbeReport,
+  postRecordingCapture,
+  pullCloud,
+  pullSendTasks,
+  type CloudView,
+  type RecordedPackView,
+} from "./adapters/meituan/cloud";
+import { openRecordedSession, readRecordedSessionNames, readRecordedThread, sendRecordedReply } from "./adapters/recorded/playback";
+import { nextRecordedOpen, recordedIngressItems } from "./adapters/recorded/transcript";
+import { captureOneClick, pageMatchesPatterns, probeSelectors } from "./recording/capture";
+import { openMeituanSession, readMeituanThread } from "./adapters/meituan/read-thread";
+import { sendDouyinReply } from "./adapters/douyin/send";
+import { sendMeituanReply } from "./adapters/meituan/send";
+import { meituanIngressItems, nextMeituanOpen, type IngressDraft } from "./adapters/meituan/transcript";
+import { ChromeSession, pageStateAfterRead, pickOpenPage, targetsOf, type OpenPage } from "./chrome";
+import { releaseLock, tryAcquireLock } from "./lock";
+import { activePlatforms, detectFromTargets } from "./platform-registry";
+import { isDouyinListNoise, readDouyinList, readMeituanList } from "./read-pages";
+
+const lockPath = process.env.EDGE_LOCK_PATH || join(tmpdir(), "aic-edge.lock");
+if (tryAcquireLock(lockPath) === "busy") {
+  console.error("已有边端在运行，第二个进程退出");
+  process.exit(1);
+}
+process.on("exit", () => releaseLock(lockPath));
+
+const port = Number(process.env.EDGE_HEALTH_PORT ?? 3920);
+const cdp = process.env.EDGE_CDP || "http://127.0.0.1:18800";
+const apiBase = (process.env.EDGE_API_BASE || "").replace(/\/$/, "");
+const workerToken = process.env.EDGE_WORKER_TOKEN || "";
+const accountIds = (process.env.EDGE_ACCOUNT_IDS || "").split(",").map((item) => item.trim()).filter(Boolean).slice(0, 5);
+const pollMs = positiveInt(process.env.EDGE_POLL_MS, 5_000);
+const heartbeatMs = positiveInt(process.env.EDGE_HEARTBEAT_MS, 10_000);
+const switchWaitMs = positiveInt(process.env.EDGE_SWITCH_WAIT_MS, 600);
+const douyinCooldownMs = positiveInt(process.env.EDGE_DOUYIN_COOLDOWN_MS, 180_000);
+const profileDir = chromeProfileDir();
+let lastDouyinEntryAt = 0;
+let lastMeituanOpenAt = 0;
+let lastDouyinOpenAt = 0;
+const lastRecordedOpenAt = new Map<string, number>();
+let tokenWarned = false;
+let cloud: CloudView = {
+  meituanAccountId: "",
+  douyinAccountId: "",
+  audience: "whitelist",
+  names: [],
+  meituanLeaseHeld: false,
+  douyinLeaseHeld: false,
+  autoSend: false,
+  recording: null,
+  probe: null,
+  recordedPacks: [],
+  accounts: [],
+};
+let recordingBusy = false;
+let lastProbePackId = "";
+const seenMessageIds = new Set<string>();
+const meituanOpenCooldownMs = positiveInt(process.env.EDGE_MEITUAN_OPEN_MS, 60_000);
+const recordedOpenCooldownMs = positiveInt(process.env.EDGE_RECORDED_OPEN_MS, 60_000);
+
+const session = new ChromeSession();
+process.on("SIGINT", () => {
+  void session.detach().finally(() => process.exit(0));
+});
+process.on("SIGTERM", () => {
+  void session.detach().finally(() => process.exit(0));
+});
+
+let foreground: "meituan" | "douyin" | "none" = "none";
+let douyinCooldownUntil = 0;
+let lastHeartbeatAt = 0;
+let lastSignature = "";
+let meituanMisses = 0;
+let douyinMisses = 0;
+
+let latest = {
+  chrome: "not-attached",
+  playwright: false,
+  meituan: "absent" as PageState,
+  douyin: "absent" as PageState,
+  detected: [] as string[],
+  unknown_hosts: [] as string[],
+  focus: "none",
+  reason: "还没有巡检",
+};
+/** 未知主机只提示一次，避免每 5 秒刷屏。 */
+const warnedUnknownHosts = new Set<string>();
+
+createServer((_request, response) => {
+  response.setHeader("content-type", "application/json");
+  response.end(JSON.stringify({ data: { role: "rpa-worker", pid: process.pid, auto_send: cloud.autoSend, ...latest }, error: null }));
+}).listen(port, () => {
+  console.log(`边端已监听 ${port}。每 ${pollMs / 1000} 秒巡检一次；白名单自测开闸后才发送。`);
+});
+
+void patrol();
+
+/** 一直巡检。单轮失败只记日志，不退出，避免登录页一抖就把边端打掉。 */
+async function patrol(): Promise<void> {
+  for (;;) {
+    const started = Date.now();
+    try {
+      const round = await inspectOnce(started);
+      latest = {
+        chrome: round.chromeConnected ? "attached" : "not-attached",
+        playwright: round.chromeConnected,
+        meituan: round.meituan,
+        douyin: round.douyin,
+        detected: round.detectedPlatforms,
+        unknown_hosts: round.unknownTabHosts,
+        focus: round.focus,
+        reason: round.reason,
+      };
+      console.log(`巡检 ${round.reason}`);
+      const signature = `${round.meituan}|${round.douyin}|${round.detectedPlatforms.join(",")}|${round.reason}`;
+      if (started - lastHeartbeatAt >= heartbeatMs || signature !== lastSignature) {
+        await report(round);
+        lastHeartbeatAt = started;
+        lastSignature = signature;
+      }
+      if (cloud.autoSend && round.chromeConnected) {
+        await processOutboundSends();
+      }
+    } catch (error) {
+      console.error("本轮巡检失败", error instanceof Error ? error.message : error);
+    }
+    const rest = pollMs - (Date.now() - started);
+    if (rest > 0) await sleep(rest);
+  }
+}
+
+/** 看一轮已注册的 active 平台。美团还有未读就不把抖音拉到前台。这一轮只读列表，不点开会话、不点发送。 */
+async function inspectOnce(now: number): Promise<Round> {
+  const launch = await ensureDebugChrome({ endpoint: cdp, profileDir, chromePath: process.env.EDGE_CHROME_PATH });
+  if (launch.status === "missing-binary") {
+    return emptyRound(false, "没有找到 Chrome，巡检无法打开经营宝和来客");
+  }
+  if (launch.status === "started") {
+    console.log(`已启动 Chrome。调试端口 ${cdp}，用户目录 ${profileDir}`);
+    console.log(`平台注册表：${activePlatforms().map((item) => item.code).join("、")}（active）；指纹占位见 registry`);
+  }
+  const connected = await session.ensure(cdp);
+  if (!connected) {
+    foreground = "none";
+    meituanMisses = 0;
+    douyinMisses = 0;
+    return emptyRound(false, "Chrome 未附着");
+  }
+  let pages = await session.listPages();
+  pages = await ensurePlatformTabs(pages, now);
+  const targets = targetsOf(pages);
+  const detection = detectFromTargets(targets);
+  noteUnknownHosts(detection.unknown_tab_hosts);
+  let meituan = summarizePlatform(targets, "meituan");
+  let douyin = summarizePlatform(targets, "douyin");
+  const meituanPage = pickOpenPage(pages, "meituan");
+  let meituanRows: { name: string; unread: number; pendingReply: boolean }[] = [];
+  let meituanListReady = false;
+
+  if (meituan === "ready" && meituanPage) {
+    const read = await readMeituanList(meituanPage.page);
+    if (read.structure === "missing" && !read.login) meituanMisses += 1;
+    else meituanMisses = 0;
+    meituan = pageStateAfterRead(meituan, read, meituanMisses);
+    meituanListReady = read.structure === "list";
+    meituanRows = read.rows;
+  }
+
+  const meituanBusy = meituan === "ready" && meituanListReady && listNeedsAttention(meituanRows);
+
+  // 先读抖音列表再排班：有未读时冷却必须让路，否则会一直停在「冷却中」切不过去。
+  let douyinRows: { name: string; unread: number; pendingReply: boolean }[] = [];
+  let douyinList: Awaited<ReturnType<typeof readDouyinList>> | null = null;
+  const douyinPage = pickOpenPage(pages, "douyin");
+  if (douyinPage && douyin !== "login_required") {
+    douyinList = await readDouyinList(douyinPage.page);
+    if (douyinList.structure === "missing" && !douyinList.login && !douyinList.broken) douyinMisses += 1;
+    else douyinMisses = 0;
+    douyin = pageStateAfterRead(douyin, douyinList, douyinMisses);
+    douyinRows = douyinList.rows;
+  }
+  const douyinNames = douyinRows.filter((row) => !isDouyinListNoise(row.name));
+  const douyinBusy = douyin === "ready" && douyinList?.structure === "list" && listNeedsAttention(douyinNames);
+
+  const plan = planPatrol({
+    meituan,
+    douyin,
+    meituanBusy,
+    meituanListReady: meituan === "ready" ? meituanListReady : true,
+    douyinBusy,
+    now,
+    douyinCooldownUntil,
+  });
+
+  if (plan.focus === "meituan" && meituanPage) await show("meituan", meituanPage);
+  if (plan.focus === "douyin" && douyinPage) await show("douyin", douyinPage);
+
+  let meituanUploads: IngressDraft[] = [];
+  if (meituanListReady && meituanPage) {
+    const read = await collectMeituan(meituanPage.page, meituanRows, now);
+    meituanUploads = read.uploads;
+    if (read.opened) console.log(`打开美团会话 ${read.opened}，只读气泡，不发送`);
+  }
+
+  let douyinUploads: IngressDraft[] = [];
+  if (douyinPage && douyinList && douyin !== "login_required") {
+    // 空闲看完才进冷却；还有未读则清冷却，下一轮继续留在抖音。
+    if (plan.focus === "douyin" && (douyinList.structure === "list" || douyinList.login || douyinList.broken)) {
+      douyinCooldownUntil = douyinBusy ? 0 : now + douyinCooldownMs;
+    }
+    const collected = await collectDouyin(douyinPage.page, douyinRows, now, plan.focus === "douyin");
+    douyinUploads = collected.uploads;
+    if (collected.opened) console.log(`打开抖音会话 ${collected.opened}，只读气泡，不发送`);
+  }
+
+  const recordedBatches = await collectRecorded(pages, now);
+  const uploads = [
+    { platform: "meituan" as const, items: meituanUploads },
+    { platform: "douyin" as const, items: douyinUploads },
+    ...recordedBatches,
+  ].filter((batch) => batch.items.length > 0);
+  const meituanDuplicate = hasDuplicateNames(meituanRows) ? "，同一屏有同名，不点开" : "";
+  const douyinDuplicate = hasDuplicateNames(douyinNames) ? "，同一屏有同名，不点开" : "";
+  const recordedNote = recordedBatches.length
+    ? `，录制包 ${recordedBatches.map((item) => item.platform).join("/")}`
+    : "";
+  const counted = plan.focus === "douyin" || douyinBusy
+    ? `${counts("抖音", douyinNames)}${douyinDuplicate}`
+    : `${meituanListReady ? counts("美团", meituanRows) : ""}${meituanDuplicate}`;
+  return finish(true, meituan, douyin, plan.focus, `${plan.reason}${counted}${recordedNote}`, uploads, detection.detected_platforms, detection.unknown_tab_hosts);
+}
+
+/** 只为 registry 里 capability=active 的平台补入口。指纹占位平台绝不开标签。 */
+async function ensurePlatformTabs(pages: OpenPage[], now: number): Promise<OpenPage[]> {
+  const closed = await closeExtraEntries(pages);
+  if (closed) pages = await session.listPages();
+  let changed = false;
+  for (const def of activePlatforms()) {
+    if (def.code === "meituan") {
+      if (!pages.some((item) => isMeituanEntryUrl(item.url))) {
+        await session.open(def.resolveOpenUrl?.(profileDir) ?? MEITUAN_WORKBENCH_URL);
+        changed = true;
+      }
+      continue;
+    }
+    if (def.code === "douyin") {
+      const douyin = pages.find((item) => isDouyinEntryUrl(item.url));
+      if (!douyin) {
+        await session.open(def.resolveOpenUrl?.(profileDir) ?? DOUYIN_HOME_URL);
+        changed = true;
+      } else if (isDouyinWorkbenchUrl(douyin.url)) {
+        writeDouyinWorkbenchUrl(profileDir, douyin.url);
+      } else if (douyin.url.includes("life.douyin.com/p/home") && now - lastDouyinEntryAt > 60_000) {
+        lastDouyinEntryAt = now;
+        const clicked = await douyin.page.evaluate(() => {
+          const text = (document.body?.innerText || "").slice(0, 2000);
+          if (/扫码登录|请登录|账号登录/.test(text)) return false;
+          const hit = Array.from(document.querySelectorAll("a, button, [role='button'], span, div")).find((element) => {
+            const label = (element.textContent || "").replace(/\s+/g, "");
+            return label === "顾客咨询" || label.startsWith("顾客咨询");
+          });
+          if (!hit) return false;
+          (hit as HTMLElement).click();
+          return true;
+        }).catch(() => false);
+        if (clicked) changed = true;
+      }
+    }
+  }
+  if (!changed) return pages;
+  await sleep(1200);
+  return session.listPages();
+}
+
+/** 关掉同一平台多开的标签。抖音留下顾客咨询页，避免把刚打开的工作台当成多余标签关掉。 */
+async function closeExtraEntries(pages: OpenPage[]): Promise<boolean> {
+  let closed = false;
+  closed = await closeAllBut(pages.filter((item) => isMeituanEntryUrl(item.url)), (matches) => matches.find((item) => /login/i.test(item.url)) ?? matches[0]) || closed;
+  closed = await closeAllBut(pages.filter((item) => isDouyinEntryUrl(item.url)), (matches) => {
+    const keepUrl = preferredDouyinUrl(matches.map((item) => item.url));
+    return matches.find((item) => item.url === keepUrl) ?? matches[0];
+  }) || closed;
+  return closed;
+}
+
+/** 一组标签里只留 choose 选中的那一页。 */
+async function closeAllBut(matches: OpenPage[], choose: (matches: OpenPage[]) => OpenPage): Promise<boolean> {
+  if (matches.length <= 1) return false;
+  const keep = choose(matches);
+  let closed = false;
+  for (const item of matches) {
+    if (item.page === keep.page) continue;
+    await item.page.close().catch(() => undefined);
+    closed = true;
+  }
+  if (closed && keep.url.includes("life.douyin.com/cs/")) {
+    console.log("抖音同时开着首页和顾客咨询，留下咨询页，关掉另一个标签");
+  }
+  return closed;
+}
+
+/** 切换前台。已经在这个平台上就不再 bringToFront，避免每 5 秒抢一次窗口焦点。 */
+async function show(platform: "meituan" | "douyin", opened: OpenPage): Promise<void> {
+  if (foreground === platform) return;
+  if (foreground !== "none") await sleep(switchWaitMs);
+  await opened.page.bringToFront();
+  foreground = platform;
+}
+
+/**
+ * 读当前打开的美团会话。白名单里另有待回复时，最多每分钟点开一位，点的是会话行，不是发送。
+ * 云端还没告诉范围时不点，避免把名单外的顾客点开。
+ */
+async function collectMeituan(
+  page: OpenPage["page"],
+  rows: { name: string; unread: number; pendingReply: boolean }[],
+  now: number,
+): Promise<{ uploads: IngressDraft[]; opened: string }> {
+  const bubbles = await readMeituanThread(page);
+  const items = meituanIngressItems({ bubbles, now: new Date(now) });
+  const openCustomer = items[0]?.nickname ?? "";
+  const allowed = cloud.meituanAccountId
+    ? items.filter((item) => cloud.audience === "all" || replyNameListed(cloud.names, item.nickname))
+    : [];
+  const uploads = allowed.filter((item) => !seenMessageIds.has(item.platformMessageId));
+  const openedName = cloud.meituanAccountId
+    ? nextMeituanOpen({
+      rows,
+      openCustomer,
+      audience: cloud.audience,
+      names: cloud.names,
+      now,
+      lastOpenAt: lastMeituanOpenAt,
+      cooldownMs: meituanOpenCooldownMs,
+    })
+    : null;
+  if (!openedName) return { uploads, opened: "" };
+  const opened = await openMeituanSession(page, openedName);
+  if (!opened) return { uploads, opened: "" };
+  lastMeituanOpenAt = now;
+  return { uploads, opened: openedName };
+}
+
+/**
+ * 读当前打开的抖音会话。只有轮到抖音前台时才点开下一位，点的是会话卡，不是发送。
+ * 美团未读期间不点，避免后台把正在看的顾客换成别人。
+ */
+async function collectDouyin(
+  page: OpenPage["page"],
+  rows: { name: string; unread: number; pendingReply: boolean }[],
+  now: number,
+  allowOpen: boolean,
+): Promise<{ uploads: IngressDraft[]; opened: string }> {
+  const thread = await readDouyinThread(page);
+  const items = douyinIngressItems({ customer: thread.customer, bubbles: thread.bubbles, now: new Date(now) });
+  const allowed = cloud.douyinAccountId
+    ? items.filter((item) => cloud.audience === "all" || replyNameListed(cloud.names, item.nickname))
+    : [];
+  const uploads = allowed.filter((item) => !seenMessageIds.has(item.platformMessageId));
+  if (!allowOpen || !cloud.douyinAccountId) return { uploads, opened: "" };
+  const openedName = nextDouyinOpen({
+    rows,
+    openCustomer: thread.customer,
+    audience: cloud.audience,
+    names: cloud.names,
+    now,
+    lastOpenAt: lastDouyinOpenAt,
+    cooldownMs: meituanOpenCooldownMs,
+  });
+  if (!openedName) return { uploads, opened: "" };
+  const opened = await openDouyinSession(page, openedName);
+  if (!opened) return { uploads, opened: "" };
+  lastDouyinOpenAt = now;
+  return { uploads, opened: openedName };
+}
+
+/** 已发布选择器包：匹配 URL 后只读列表与气泡；需账号租约。 */
+async function collectRecorded(pages: OpenPage[], now: number): Promise<UploadBatch[]> {
+  const batches: UploadBatch[] = [];
+  for (const pack of cloud.recordedPacks) {
+    if (!pack.account_id) continue;
+    if (recordingBusy && cloud.recording?.platform_code === pack.platform_code) continue;
+    const page = pages.find((item) => pageMatchesPatterns(item.url, pack.url_patterns)) ?? null;
+    if (!page) continue;
+    const names = await readRecordedSessionNames(page.page, pack.document);
+    const rows = names.map((name) => ({ name }));
+    if (!rows.length) continue;
+    const openCustomer = "";
+    const lastOpen = lastRecordedOpenAt.get(pack.platform_code) ?? 0;
+    const openedName = nextRecordedOpen({
+      rows,
+      openCustomer,
+      audience: cloud.audience,
+      names: cloud.names,
+      now,
+      lastOpenAt: lastOpen,
+      cooldownMs: recordedOpenCooldownMs,
+    });
+    let customer = openedName || rows[0]?.name || "";
+    if (openedName) {
+      const opened = await openRecordedSession(page.page, pack.document, openedName);
+      if (opened) {
+        lastRecordedOpenAt.set(pack.platform_code, now);
+        console.log(`打开录制平台会话 ${pack.platform_code}/${openedName}，只读气泡`);
+      } else {
+        customer = "";
+      }
+    }
+    if (!customer) continue;
+    const bubbles = await readRecordedThread(page.page, pack.document);
+    const items = recordedIngressItems({
+      platformCode: pack.platform_code,
+      customer,
+      bubbles,
+      now: new Date(now),
+    });
+    const allowed = items.filter((item) => cloud.audience === "all" || replyNameListed(cloud.names, item.nickname));
+    const uploads = allowed.filter((item) => !seenMessageIds.has(item.platformMessageId));
+    if (uploads.length) {
+      batches.push({ platform: pack.platform_code, accountId: pack.account_id, items: uploads });
+    }
+  }
+  return batches;
+}
+
+/** 收成一轮结果。原因截断，避免心跳把整页文本带上去。 */
+function finish(
+  chromeConnected: boolean,
+  meituan: PageState,
+  douyin: PageState,
+  focus: Round["focus"],
+  reason: string,
+  uploads: UploadBatch[],
+  detectedPlatforms: string[] = [],
+  unknownTabHosts: string[] = [],
+): Round {
+  return {
+    chromeConnected,
+    meituan,
+    douyin,
+    focus,
+    reason: reason.slice(0, 200),
+    uploads,
+    detectedPlatforms,
+    unknownTabHosts,
+  };
+}
+
+function emptyRound(chromeConnected: boolean, reason: string): Round {
+  return finish(chromeConnected, "absent", "absent", "none", reason, []);
+}
+
+function noteUnknownHosts(hosts: string[]): void {
+  for (const host of hosts) {
+    if (warnedUnknownHosts.has(host)) continue;
+    warnedUnknownHosts.add(host);
+    console.log(`发现未登记平台标签主机 ${host}：只记日志，不收发、不自动配置`);
+  }
+}
+
+/** 把列表规模写进巡检原因，方便在日志里看出有没有读到会话。 */
+function counts(label: string, rows: { unread: number; pendingReply: boolean }[]): string {
+  const unread = rows.filter((row) => row.unread > 0).length;
+  const pending = rows.filter((row) => row.pendingReply).length;
+  return `（${label} ${rows.length} 个会话，未读 ${unread}，待回复 ${pending}）`;
+}
+
+/**
+ * 有令牌才心跳。心跳拿到对应平台的账号租约后，才把这一轮新气泡入库。
+ * 没配令牌时仍然巡检，消息留在页面上。
+ */
+async function report(round: Round): Promise<void> {
+  if (!apiBase || !workerToken) {
+    if (!tokenWarned) {
+      console.log("未配置边端令牌，美团消息只读取，不入库");
+      tokenWarned = true;
+    }
+    return;
+  }
+  try {
+    const recordedIds = cloud.recordedPacks.map((pack) => pack.account_id).filter(Boolean);
+    const known = [cloud.meituanAccountId, cloud.douyinAccountId, ...recordedIds].filter(Boolean);
+    const requested = (known.length > 0 ? known : accountIds).slice(0, 5);
+    let view = await pullCloud({
+      apiBase,
+      token: workerToken,
+      accountIds: requested,
+      meituan: round.meituan,
+      douyin: round.douyin,
+      focus: round.focus,
+      reason: round.reason,
+      chromeConnected: round.chromeConnected,
+      detectedPlatforms: round.detectedPlatforms,
+      unknownTabHosts: round.unknownTabHosts,
+    });
+    if (!view) {
+      console.error("心跳没有被接受");
+      return;
+    }
+    const packAccountIds = view.recordedPacks.map((pack) => pack.account_id).filter(Boolean);
+    const learned = [view.meituanAccountId, view.douyinAccountId, ...packAccountIds].filter(Boolean).slice(0, 5);
+    if (learned.some((accountId) => !requested.includes(accountId))) {
+      const again = await pullCloud({
+        apiBase,
+        token: workerToken,
+        accountIds: learned,
+        meituan: round.meituan,
+        douyin: round.douyin,
+        focus: round.focus,
+        reason: round.reason,
+        chromeConnected: round.chromeConnected,
+        detectedPlatforms: round.detectedPlatforms,
+        unknownTabHosts: round.unknownTabHosts,
+      });
+      if (again) view = again;
+    }
+    cloud = view;
+    if (view.recording && !recordingBusy) {
+      void runRecordingCapture(view.recording).catch((error) => {
+        console.error("录制采集失败", error instanceof Error ? error.message : error);
+      });
+    }
+    if (view.probe && view.probe.pack_id !== lastProbePackId) {
+      void runProbe(view.probe).catch((error) => {
+        console.error("地标试跑失败", error instanceof Error ? error.message : error);
+      });
+    }
+    for (const batch of round.uploads) {
+      const accountId =
+        batch.accountId
+        || (batch.platform === "meituan" ? view.meituanAccountId : batch.platform === "douyin" ? view.douyinAccountId : "");
+      const held =
+        batch.platform === "meituan"
+          ? view.meituanLeaseHeld
+          : batch.platform === "douyin"
+            ? view.douyinLeaseHeld
+            : view.recordedPacks.some((pack) => pack.platform_code === batch.platform && pack.lease_held);
+      if (!held || !accountId) continue;
+      const posted = await postMeituanMessages({
+        apiBase,
+        token: workerToken,
+        accountId,
+        items: batch.items,
+      });
+      const label =
+        batch.platform === "meituan" ? "美团" : batch.platform === "douyin" ? "抖音" : `录制:${batch.platform}`;
+      if (!posted) {
+        console.error(`${label}消息没有入库`);
+        continue;
+      }
+      for (const item of batch.items) seenMessageIds.add(item.platformMessageId);
+      if (posted.accepted > 0 || posted.skipped > 0) {
+        console.log(`${label}入库 新 ${posted.accepted}，重复 ${posted.duplicate}，名单外 ${posted.skipped}`);
+      }
+    }
+  } catch (error) {
+    console.error("心跳发送失败", error instanceof Error ? error.message : error);
+  }
+}
+
+/**
+ * 白名单自测开闸后才拉发送任务。
+ * 美团经营宝与抖音来客都可点发送；受众为全部客户时云端不会把 auto_send 打开。
+ */
+async function processOutboundSends(): Promise<void> {
+  if (!apiBase || !workerToken || !cloud.autoSend) return;
+  const pulled = await pullSendTasks({ apiBase, token: workerToken });
+  if (!pulled.autoSend || pulled.tasks.length === 0) return;
+  const pages = await session.listPages();
+  const meituanPage = pickOpenPage(pages, "meituan");
+  const douyinPage = pickOpenPage(pages, "douyin");
+  for (const task of pulled.tasks) {
+    if (!task.may_send) continue;
+    const text = String(task.payload?.text ?? "").trim();
+    const nickname = String(task.payload?.nickname ?? "").trim();
+    const platform = String(task.payload?.platform_code ?? "");
+    if (!text || !nickname) {
+      await ackSendTask({ apiBase, token: workerToken, taskId: task.id, result: "not_sent", bubbleSeen: false, errorCode: "missing_payload" });
+      continue;
+    }
+    if (platform === "douyin") {
+      if (!douyinPage) {
+        await ackSendTask({ apiBase, token: workerToken, taskId: task.id, result: "not_sent", bubbleSeen: false, errorCode: "douyin_page_missing" });
+        continue;
+      }
+      await show("douyin", douyinPage);
+      const sent = await sendDouyinReply(douyinPage.page, { nickname, text });
+      const ok = await ackSendTask({
+        apiBase,
+        token: workerToken,
+        taskId: task.id,
+        result: sent.result,
+        bubbleSeen: sent.bubbleSeen,
+        errorCode: sent.bubbleSeen ? undefined : "bubble_missing",
+      });
+      console.log(`抖音发送 ${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
+      continue;
+    }
+    if (platform === "meituan" || !platform) {
+      if (!meituanPage) {
+        await ackSendTask({ apiBase, token: workerToken, taskId: task.id, result: "not_sent", bubbleSeen: false, errorCode: "meituan_page_missing" });
+        continue;
+      }
+      await show("meituan", meituanPage);
+      const sent = await sendMeituanReply(meituanPage.page, { nickname, text });
+      const ok = await ackSendTask({
+        apiBase,
+        token: workerToken,
+        taskId: task.id,
+        result: sent.result,
+        bubbleSeen: sent.bubbleSeen,
+        errorCode: sent.bubbleSeen ? undefined : "bubble_missing",
+      });
+      console.log(`美团发送 ${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
+      continue;
+    }
+    const pack = cloud.recordedPacks.find((item) => item.platform_code === platform) as RecordedPackView | undefined;
+    if (!pack) {
+      await ackSendTask({ apiBase, token: workerToken, taskId: task.id, result: "not_sent", bubbleSeen: false, errorCode: "recorded_pack_missing" });
+      continue;
+    }
+    const recordedPage =
+      pages.find((item) => pageMatchesPatterns(item.url, pack.url_patterns))
+      ?? pages.find((item) => item.url.startsWith("http"))
+      ?? null;
+    if (!recordedPage) {
+      await ackSendTask({ apiBase, token: workerToken, taskId: task.id, result: "not_sent", bubbleSeen: false, errorCode: "recorded_page_missing" });
+      continue;
+    }
+    await recordedPage.page.bringToFront().catch(() => undefined);
+    const sent = await sendRecordedReply(recordedPage.page, pack.document, { nickname, text });
+    const ok = await ackSendTask({
+      apiBase,
+      token: workerToken,
+      taskId: task.id,
+      result: sent.result,
+      bubbleSeen: sent.bubbleSeen,
+      errorCode: sent.bubbleSeen ? undefined : "bubble_missing",
+    });
+    console.log(`录制平台发送 ${platform}/${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
+  }
+}
+
+async function runRecordingCapture(directive: NonNullable<CloudView["recording"]>): Promise<void> {
+  if (!apiBase || !workerToken || recordingBusy) return;
+  recordingBusy = true;
+  try {
+    console.log(`录制中 [${directive.platform_name}] ${directive.instruction}`);
+    const pages = await session.listPages();
+    const page =
+      pages.find((item) => pageMatchesPatterns(item.url, directive.url_patterns))
+      ?? pages.find((item) => item.url.startsWith("http"))
+      ?? null;
+    if (!page) {
+      console.log("录制：没有可用标签页，请先打开目标客服页");
+      return;
+    }
+    await page.page.bringToFront().catch(() => undefined);
+    const hit = await captureOneClick(page.page, 180_000);
+    if (!hit?.css) {
+      console.log("录制：本轮未点选或超时");
+      return;
+    }
+    const ok = await postRecordingCapture({
+      apiBase,
+      token: workerToken,
+      sessionId: directive.session_id,
+      slotKey: directive.slot_key,
+      css: hit.css,
+      tag: hit.tag,
+      textSample: hit.text_sample,
+      pageUrl: hit.page_url,
+    });
+    console.log(ok ? `录制已上报 ${directive.slot_key} → ${hit.css}` : "录制上报失败");
+  } finally {
+    recordingBusy = false;
+  }
+}
+
+async function runProbe(directive: NonNullable<CloudView["probe"]>): Promise<void> {
+  if (!apiBase || !workerToken) return;
+  lastProbePackId = directive.pack_id;
+  console.log(`地标试跑 ${directive.platform_code} pack=${directive.pack_id}`);
+  const pages = await session.listPages();
+  const page =
+    pages.find((item) => pageMatchesPatterns(item.url, directive.url_patterns))
+    ?? pages.find((item) => item.url.startsWith("http"))
+    ?? null;
+  if (!page) {
+    await postProbeReport({
+      apiBase,
+      token: workerToken,
+      packId: directive.pack_id,
+      ok: false,
+      results: directive.checklist.map((item) => ({
+        key: item.key,
+        css: item.css,
+        found: false,
+        error: "no_page",
+      })),
+    });
+    return;
+  }
+  await page.page.bringToFront().catch(() => undefined);
+  const probed = await probeSelectors(page.page, directive.checklist);
+  const ok = await postProbeReport({
+    apiBase,
+    token: workerToken,
+    packId: directive.pack_id,
+    ok: probed.ok,
+    pageUrl: page.url,
+    results: probed.results,
+  });
+  console.log(`地标试跑 ${probed.ok ? "通过" : "未通过"}${ok ? "" : "（上报失败）"}`);
+}
+
+/** 环境变量不是正整数时用默认值，避免把轮询间隔配成 0 打满 CPU。 */
+function positiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/** 巡检间隔。不用定时器堆叠，上一轮没结束不会叠上下一轮。 */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+interface UploadBatch {
+  platform: string;
+  accountId?: string;
+  items: IngressDraft[];
+}
+
+interface Round {
+  chromeConnected: boolean;
+  meituan: PageState;
+  douyin: PageState;
+  focus: "meituan" | "douyin" | "none";
+  reason: string;
+  uploads: UploadBatch[];
+  detectedPlatforms: string[];
+  unknownTabHosts: string[];
+}

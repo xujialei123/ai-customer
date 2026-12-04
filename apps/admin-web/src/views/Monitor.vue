@@ -1,0 +1,75 @@
+<template>
+  <div>
+    <div class="page-head">
+      <div>
+        <h2>监控</h2>
+        <p class="desc">整体状态 {{ overview?.status ?? "—" }}。AI 出站发送队列保持关闭。</p>
+      </div>
+      <el-button @click="load">刷新</el-button>
+    </div>
+    <section class="page-card">
+    <el-descriptions v-if="overview" :column="2" border>
+      <el-descriptions-item label="API">{{ overview.dependencies.api }}</el-descriptions-item>
+      <el-descriptions-item label="数据库">{{ overview.dependencies.database }}</el-descriptions-item>
+      <el-descriptions-item label="Redis">{{ overview.dependencies.redis }}</el-descriptions-item>
+      <el-descriptions-item label="磁盘">{{ overview.dependencies.disk.level }}</el-descriptions-item>
+      <el-descriptions-item label="聊天模型">{{ overview.dependencies.llm.chat_configured ? "已配置" : "未配置" }}</el-descriptions-item>
+      <el-descriptions-item label="嵌入模型">{{ overview.dependencies.llm.embedding_configured ? "已配置" : "未配置" }}</el-descriptions-item>
+      <el-descriptions-item label="待接管">{{ overview.queues.waiting_takeovers }}</el-descriptions-item>
+      <el-descriptions-item label="边端任务">{{ overview.queues.pending_rpa_tasks }}</el-descriptions-item>
+      <el-descriptions-item label="未关异常">{{ overview.queues.open_incidents }}</el-descriptions-item>
+      <el-descriptions-item label="自动发送">关闭</el-descriptions-item>
+    </el-descriptions>
+    </section>
+    <section class="page-card page-section">
+      <h3>边端</h3>
+      <el-table :data="overview?.workers ?? []" empty-text="没有边端">
+        <el-table-column prop="code" label="编号" />
+        <el-table-column prop="role" label="角色" />
+        <el-table-column prop="status" label="状态" />
+        <el-table-column label="最近心跳">
+          <template #default="{ row }">{{ row.last_heartbeat_at ? formatTime(row.last_heartbeat_at) : "—" }}</template>
+        </el-table-column>
+      </el-table>
+    </section>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { api } from "../api";
+
+interface Overview {
+  status: string;
+  dependencies: {
+    api: string;
+    database: string;
+    redis: string;
+    disk: { level: string };
+    llm: { chat_configured: boolean; embedding_configured: boolean };
+  };
+  queues: {
+    waiting_takeovers: number;
+    pending_rpa_tasks: number;
+    open_incidents: number;
+  };
+  workers: { code: string; role: string; status: string; last_heartbeat_at: string | null }[];
+}
+
+const overview = ref<Overview | null>(null);
+
+function formatTime(value: string): string {
+  return new Intl.DateTimeFormat("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+}
+
+async function load(): Promise<void> {
+  overview.value = await api<Overview>("/api/v1/monitor/overview");
+}
+
+onMounted(() => load());
+</script>
+
+<style scoped>
+h3 { margin: 0 0 12px; font-size: 15px; }
+</style>
+

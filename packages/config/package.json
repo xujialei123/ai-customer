@@ -1,0 +1,6 @@
+{
+  "name": "@aic/config",
+  "private": true,
+  "version": "0.0.1",
+  "description": "共享 TypeScript 配置。业务代码不放在这里。"
+}

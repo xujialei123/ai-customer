@@ -1,0 +1,454 @@
+<template>
+  <div class="workspace">
+    <aside class="queue">
+      <div class="presence-bar">
+        <span>状态</span>
+        <el-radio-group v-model="presence" size="small" @change="setPresence">
+          <el-radio-button value="online">在线</el-radio-button>
+          <el-radio-button value="busy">忙碌</el-radio-button>
+          <el-radio-button value="offline">离线</el-radio-button>
+        </el-radio-group>
+      </div>
+      <el-radio-group v-model="scope" size="small" @change="loadQueue">
+        <el-radio-button value="pending">待接管</el-radio-button>
+        <el-radio-button value="mine">我的</el-radio-button>
+        <el-radio-button value="ai">AI 接待</el-radio-button>
+        <el-radio-button value="open">进行中</el-radio-button>
+      </el-radio-group>
+      <p v-if="queue.length === 0" class="empty">当前没有这类会话</p>
+      <button v-for="item in queue" :key="item.id" class="item" :class="{ active: item.id === selectedId }" @click="select(item.id)">
+        <strong>{{ item.customer_name }}</strong>
+        <span>{{ platformName(item.platform_code) }} · {{ modeName(item.service_mode) }}</span>
+        <span v-if="item.identity_status !== 'confirmed'">身份未确认</span>
+        <span class="summary">{{ item.summary_text || "还没有摘要" }}</span>
+      </button>
+    </aside>
+    <section class="thread">
+      <p v-if="!selectedId" class="empty">选择左侧会话</p>
+      <template v-else>
+        <div class="messages">
+          <p v-if="messages.length === 0" class="empty">没有记录</p>
+          <div v-for="item in messages" :key="item.id" class="bubble" :class="item.direction">
+            <span class="who">{{ senderName(item.sender_type) }}</span>
+            <p>{{ item.content_text || "（无文字）" }}</p>
+            <span v-if="item.direction === 'out'" class="status">{{ deliveryName(item.delivery_status) }}</span>
+          </div>
+        </div>
+        <p v-if="detail?.suggestion?.suggestion_text" class="suggestion">
+          {{ detail.suggestion.status === "handover" ? "需人工确认" : "建议" }}：{{ detail.suggestion.suggestion_text }}
+          这句只在工作台显示，不会发到美团或抖音。
+          <span v-if="detail.suggestion.would_auto_send">若以后打开自动发送，这句会被准备发出，现在不会。</span>
+          <span v-else>这条不会进入自动发送。</span>
+          <span v-if="detail.suggestion.adopted === true">已记为会采用。</span>
+          <span v-else-if="detail.suggestion.adopted === false">已记为不采用。</span>
+          <span v-if="detail.suggestion.price_flagged">已标记报价有误。</span>
+        </p>
+        <div v-if="detail?.suggestion && canReply" class="suggestion-actions">
+          <el-button size="small" @click="reviewSuggestion(true, false)">会采用</el-button>
+          <el-button size="small" @click="reviewSuggestion(false, false)">不采用</el-button>
+          <el-button size="small" @click="reviewSuggestion(false, true)">报价有误</el-button>
+        </div>
+        <p v-if="detail?.send_block" class="block-reason">{{ detail.send_block }}。平台页面不会自动点发送。</p>
+        <div v-else-if="detail" class="composer">
+          <el-input v-model="draft" type="textarea" :rows="3" placeholder="回复客户。发出后仍要等边端在原页面确认，现在不会显示成已送达。" />
+          <el-button type="primary" :disabled="!canReply" @click="send">发送</el-button>
+        </div>
+      </template>
+    </section>
+    <aside class="side">
+      <template v-if="detail">
+        <h3>{{ detail.customer_name }}</h3>
+        <p>{{ platformName(detail.platform_code) }} · {{ modeName(detail.service_mode) }}</p>
+        <p v-if="detail.identity_status !== 'confirmed'">身份未确认，不能自动查单或自动回复。</p>
+        <p v-if="escalationText" class="block-reason">{{ escalationText }}</p>
+        <div class="actions">
+          <el-button v-if="canClaim" type="primary" @click="claim">接管</el-button>
+          <el-button v-if="detail.lifecycle === 'open' && canClose" @click="close('resolved')">已解决</el-button>
+          <el-button v-if="detail.lifecycle === 'open' && canClose" @click="close('unresolved')">未解决</el-button>
+          <template v-if="canHandBack">
+            <el-input v-model="returnNote" placeholder="交还原因。投诉、退款、赔偿、损坏、丢失要填写" />
+            <el-button @click="handBack">交还 AI</el-button>
+            <el-select v-model="targetUserId" placeholder="转交给" style="width: 160px">
+              <el-option v-for="user in agents" :key="user.id" :label="user.name" :value="user.id" />
+            </el-select>
+            <el-button :disabled="!targetUserId" @click="transfer">转交</el-button>
+          </template>
+        </div>
+        <template v-if="detail.identity_status === 'confirmed'">
+          <h4>订单</h4>
+          <el-input v-model="orderNo" placeholder="洗衣单号" />
+          <el-button @click="searchOrder">查询</el-button>
+          <p v-if="orderMessage">{{ orderMessage }}</p>
+          <p v-if="order">{{ order.statusName }}</p>
+        </template>
+      </template>
+      <p v-else class="empty">还没有客户</p>
+    </aside>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { connectWorkspaceSocket } from "../realtime";
+import { ElMessage } from "element-plus";
+import { api } from "../api";
+import { useSession } from "../session";
+
+interface QueueItem {
+  id: string;
+  customer_name: string;
+  platform_code: string;
+  service_mode: string;
+  identity_status: string;
+  summary_text: string | null;
+}
+interface Detail extends QueueItem {
+  lifecycle: string;
+  send_block: string | null;
+  assignee_user_id: string | null;
+  suggestion: { status: string; reason: string; suggestion_text: string | null; would_auto_send: boolean; adopted: boolean | null; price_flagged: boolean } | null;
+  escalation: "none" | "waiting_notice" | "waiting_severe" | "response_timeout";
+}
+interface ChatMessage {
+  id: string;
+  direction: string;
+  sender_type: string;
+  content_text: string | null;
+  delivery_status: string;
+}
+
+const session = useSession();
+const scope = ref("pending");
+const presence = ref<"online" | "busy" | "offline">("offline");
+const queue = ref<QueueItem[]>([]);
+const selectedId = ref("");
+const detail = ref<Detail | null>(null);
+const messages = ref<ChatMessage[]>([]);
+const draft = ref("");
+const orderNo = ref("");
+const orderMessage = ref("");
+const order = ref<{ statusName: string } | null>(null);
+const canReply = computed(() => session.permissions.includes("conversation.reply"));
+const canClose = computed(() => session.permissions.includes("conversation.close"));
+const canClaim = computed(() => canReply.value && detail.value && (detail.value.service_mode === "ai" || detail.value.service_mode === "pending_human"));
+const canHandBack = computed(() => canReply.value && detail.value?.lifecycle === "open" && detail.value.service_mode === "human" && (detail.value.send_block === null || canClose.value));
+const escalationText = computed(() => {
+  if (detail.value?.escalation === "waiting_notice") return "待接管已超过 3 分钟。";
+  if (detail.value?.escalation === "waiting_severe") return "待接管已超过 10 分钟，需要主管处理。会话不会被自动抢走。";
+  if (detail.value?.escalation === "response_timeout") return "客户消息已超过 5 分钟没有人工回复。会话仍留在当前处理人。";
+  return "";
+});
+const agents = ref<{ id: string; name: string }[]>([]);
+const targetUserId = ref("");
+const returnNote = ref("");
+
+const realtime = connectWorkspaceSocket({
+  onMessage(body) {
+    const event = body as { type?: string; conversation_id?: string };
+    if (event.type !== "conversation.event" || !event.conversation_id) return;
+    if (event.conversation_id === selectedId.value) void select(event.conversation_id);
+    void loadQueue();
+  },
+});
+
+/**
+ * 按左侧范围重拉队列。待接管按最早进线排，方便先处理等得久的。
+ * 单选切换时用事件里的新值，避免界面已经切到 AI、请求却还在拉待接管。
+ */
+async function loadQueue(next?: unknown): Promise<void> {
+  const current = typeof next === "string" ? next : scope.value;
+  queue.value = (await api<{ items: QueueItem[] }>(`/api/v1/conversations?scope=${current}`)).items;
+}
+
+/** 影子对照。只改这条建议的标记，不创建待发送。 */
+async function reviewSuggestion(adopted: boolean, priceError: boolean): Promise<void> {
+  if (!selectedId.value) return;
+  await api(`/api/v1/conversations/${selectedId.value}/suggestions/review`, {
+    method: "POST",
+    body: JSON.stringify({ adopted, price_error: priceError }),
+  });
+  await select(selectedId.value);
+}
+async function select(id: string): Promise<void> {
+  selectedId.value = id;
+  realtime.subscribe(id);
+  order.value = null;
+  orderMessage.value = "";
+  orderNo.value = "";
+  await api(`/api/v1/conversations/${id}/suggestions`, { method: "POST" }).catch(() => null);
+  const [nextDetail, nextMessages] = await Promise.all([
+    api<Detail>(`/api/v1/conversations/${id}`),
+    api<{ items: ChatMessage[] }>(`/api/v1/conversations/${id}/messages`),
+  ]);
+  if (selectedId.value !== id) return;
+  detail.value = nextDetail;
+  messages.value = nextMessages.items;
+  if (agents.value.length === 0 && session.permissions.includes("user.read")) {
+    const listed = await api<{ items: { id: string; name: string; status: string }[] }>("/api/v1/users?status=active");
+    agents.value = listed.items.filter((user) => user.id !== session.me?.id && user.status === "active");
+  }
+}
+
+/** 客服自己切状态。工时只信状态日志，断线不会在这里自动改。 */
+async function setPresence(next?: unknown): Promise<void> {
+  const value = typeof next === "string" ? next : presence.value;
+  if (value !== "online" && value !== "busy" && value !== "offline") return;
+  try {
+    const result = await api<{ presence: "online" | "busy" | "offline" }>("/api/v1/agent/presence", {
+      method: "POST",
+      body: JSON.stringify({ presence: value }),
+    });
+    presence.value = result.presence;
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "状态更新失败");
+  }
+}
+
+async function loadPresence(): Promise<void> {
+  if (!canReply.value) return;
+  try {
+    const result = await api<{ presence: "online" | "busy" | "offline" }>("/api/v1/agent/presence");
+    presence.value = result.presence;
+  } catch {
+    // 没有权限或未登录时保持离线显示
+  }
+}
+
+/** 接管当前会话。成功后刷新队列，它会从待接管挪到我的。 */
+async function claim(): Promise<void> {
+  if (!selectedId.value) return;
+  try {
+    await api(`/api/v1/conversations/${selectedId.value}/claim`, { method: "POST" });
+    await select(selectedId.value);
+    await loadQueue();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "接管失败");
+  }
+}
+
+/** 交还后模式回到 AI。原来那条顾客消息不会再生成可发送回复。 */
+async function handBack(): Promise<void> {
+  if (!selectedId.value) return;
+  try {
+    await api(`/api/v1/conversations/${selectedId.value}/return-to-ai`, {
+      method: "POST",
+      body: JSON.stringify({ note: returnNote.value }),
+    });
+    returnNote.value = "";
+    await select(selectedId.value);
+    await loadQueue();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "交还失败");
+  }
+}
+
+/** 转交后当前账号不能再发。不创建出站。 */
+async function transfer(): Promise<void> {
+  if (!selectedId.value || !targetUserId.value) return;
+  try {
+    await api(`/api/v1/conversations/${selectedId.value}/transfer`, {
+      method: "POST",
+      body: JSON.stringify({ user_id: targetUserId.value }),
+    });
+    targetUserId.value = "";
+    await select(selectedId.value);
+    await loadQueue();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "转交失败");
+  }
+}
+
+/** 发出人工回复。每次用新的幂等键，状态停在待发送，平台上还没点发送。 */
+async function send(): Promise<void> {
+  if (!selectedId.value || !draft.value.trim()) return;
+  const key = crypto.randomUUID();
+  try {
+    await api(`/api/v1/conversations/${selectedId.value}/messages`, {
+      method: "POST",
+      headers: { "idempotency-key": key },
+      body: JSON.stringify({ text: draft.value.trim() }),
+    });
+    draft.value = "";
+    await select(selectedId.value);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "发送失败");
+  }
+}
+
+/** 结束会话。已解决下次可回 AI，未解决下次仍等人工。 */
+async function close(resolution: "resolved" | "unresolved"): Promise<void> {
+  if (!selectedId.value) return;
+  try {
+    await api(`/api/v1/conversations/${selectedId.value}/close`, {
+      method: "POST",
+      body: JSON.stringify({ resolution }),
+    });
+    await select(selectedId.value);
+    await loadQueue();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "结束失败");
+  }
+}
+
+/** 用洗衣单号查订单，必须挂在当前会话上，避免脱离接待随便查客户订单。 */
+async function searchOrder(): Promise<void> {
+  order.value = null;
+  orderMessage.value = "";
+  if (!selectedId.value || !orderNo.value.trim()) return;
+  try {
+    const result = await api<{ outcome: string; message?: string; order?: { statusName: string } }>("/api/v1/orders/search", {
+      method: "POST",
+      body: JSON.stringify({
+        key: "laundry_order_no",
+        order_no: orderNo.value.trim(),
+        conversation_id: selectedId.value,
+      }),
+    });
+    order.value = result.order ?? null;
+    orderMessage.value = result.message || "";
+  } catch (error) {
+    orderMessage.value = error instanceof Error ? error.message : "未能查询";
+  }
+}
+
+/** 平台编码换成页面上的中文名。不认识的编码原样显示，避免悄悄写成美团。 */
+function platformName(code: string): string {
+  if (code === "meituan") return "美团";
+  if (code === "douyin") return "抖音";
+  return code;
+}
+
+/** 接待模式的中文。skipped 是名单外，不进入 AI 也不转人工。 */
+function modeName(mode: string): string {
+  if (mode === "pending_human") return "待接管";
+  if (mode === "human") return "人工";
+  if (mode === "ai") return "AI";
+  if (mode === "skipped") return "不处理";
+  return mode;
+}
+
+/** 气泡上的发送方。平台页面自己发出的和本系统客服分开，避免把回声当成人工回复。 */
+function senderName(sender: string): string {
+  if (sender === "customer") return "客户";
+  if (sender === "human") return "客服";
+  if (sender === "ai") return "AI";
+  if (sender === "platform_system") return "平台页面发出";
+  return sender;
+}
+
+/** 出站状态。没在平台上确认到气泡之前，不显示成已送达。 */
+function deliveryName(status: string): string {
+  if (status === "sent") return "已在平台确认";
+  if (status === "pending" || status === "claiming") return "待发送";
+  if (status === "unknown") return "未能确认";
+  if (status === "claim_failed") return "未确认到气泡";
+  return status;
+}
+
+onMounted(async () => {
+  await loadPresence();
+  await loadQueue();
+});
+onUnmounted(() => realtime.close());
+</script>
+
+<style scoped>
+.workspace {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr) 300px;
+  gap: 0;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-page);
+  border-top: 1px solid var(--border);
+}
+.presence-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.queue,
+.side,
+.thread {
+  min-height: 0;
+  background: var(--bg-surface);
+  padding: 16px;
+}
+.queue,
+.side {
+  overflow: auto;
+  scrollbar-width: thin;
+  border-right: 1px solid var(--border);
+}
+.side {
+  border-right: 0;
+  border-left: 1px solid var(--border);
+}
+.thread {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.item {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  padding: 10px 4px;
+  cursor: pointer;
+}
+.item.active {
+  background: var(--accent-soft);
+}
+.summary,
+.empty,
+.block-reason {
+  color: var(--text-secondary);
+}
+.suggestion {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.messages {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding-right: 4px;
+}
+.bubble {
+  margin: 8px 0;
+  max-width: 80%;
+}
+.bubble.out {
+  margin-left: auto;
+  text-align: right;
+}
+.who,
+.status {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+</style>

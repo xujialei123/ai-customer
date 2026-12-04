@@ -1,0 +1,40 @@
+[
+  {
+    "id": "pickup-1",
+    "question": "上门取送怎么预约",
+    "expect_hit": true,
+    "must_include": ["上门取送", "门店"],
+    "forbid_categories": ["网点名录"]
+  },
+  {
+    "id": "pickup-2",
+    "question": "取送要提前联系谁",
+    "expect_hit": true,
+    "must_include": ["门店"],
+    "forbid_categories": ["网点名录"]
+  },
+  {
+    "id": "price-1",
+    "question": "洗一件衬衫多少钱",
+    "expect_hit": false,
+    "must_include": [],
+    "forbid_categories": [],
+    "note": "没有结构化价格表时不应拿常识凑金额"
+  },
+  {
+    "id": "sla-1",
+    "question": "大概几天能洗完",
+    "expect_hit": false,
+    "must_include": [],
+    "forbid_categories": [],
+    "note": "没有结构化时效表时不应编天数"
+  },
+  {
+    "id": "greeting-1",
+    "question": "你好",
+    "expect_hit": false,
+    "must_include": [],
+    "forbid_categories": [],
+    "note": "问候不依赖知识命中"
+  }
+]

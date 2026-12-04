@@ -1,0 +1,83 @@
+<template>
+  <div>
+    <div class="page-head">
+      <div>
+        <h2>平台账号</h2>
+        <p class="desc">不保存平台密码。新账号默认暂停。录制扩展的平台请先到「平台录制」发布选择器包，再用测试账号试跑。</p>
+      </div>
+      <el-button v-if="canWrite" type="primary" @click="open = true">登记</el-button>
+    </div>
+    <section class="page-card">
+    <el-table :data="rows" empty-text="没有记录">
+      <el-table-column prop="platform_name" label="平台" width="100" />
+      <el-table-column prop="name" label="显示名" />
+      <el-table-column prop="external_account" label="平台标识" />
+      <el-table-column prop="automation_status" label="自动化" width="140" />
+      <el-table-column prop="status_reason" label="原因" />
+    </el-table>
+    </section>
+    <el-dialog v-model="open" title="登记平台账号" width="460px">
+      <el-form label-width="90px">
+        <el-form-item label="平台">
+          <el-select v-model="form.platform_code" style="width: 100%">
+            <el-option
+              v-for="p in platforms"
+              :key="p.code"
+              :label="p.source === 'recorded' ? `${p.name}（录制）` : p.name"
+              :value="p.code"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="显示名"><el-input v-model="form.name" /></el-form-item>
+        <el-form-item label="平台标识"><el-input v-model="form.external_account" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="open = false">取消</el-button>
+        <el-button type="primary" @click="create">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from "vue";
+import { ElMessage } from "element-plus";
+import { api } from "../api";
+import { useSession } from "../session";
+
+const session = useSession();
+const canWrite = computed(() => session.permissions.includes("channel.write"));
+const rows = ref<Record<string, string | null>[]>([]);
+const platforms = ref<{ code: string; name: string; source: string }[]>([]);
+const open = ref(false);
+const form = reactive({ platform_code: "meituan", name: "", external_account: "" });
+
+async function load(): Promise<void> {
+  const [accounts, platformData] = await Promise.all([
+    api<{ items: typeof rows.value }>("/api/v1/platform-accounts"),
+    api<{ items: typeof platforms.value }>("/api/v1/recording/platforms"),
+  ]);
+  rows.value = accounts.items;
+  platforms.value = platformData.items;
+  if (!form.platform_code && platforms.value[0]) form.platform_code = platforms.value[0].code;
+}
+
+async function create(): Promise<void> {
+  try {
+    await api("/api/v1/platform-accounts", {
+      method: "POST",
+      body: JSON.stringify({
+        platform_code: form.platform_code,
+        name: form.name,
+        external_account: form.external_account || undefined,
+      }),
+    });
+    open.value = false;
+    await load();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "保存失败");
+  }
+}
+
+onMounted(load);
+</script>
