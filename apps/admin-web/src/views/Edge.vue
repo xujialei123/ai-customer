@@ -3,9 +3,24 @@
     <div class="page-head">
       <div>
         <h2>边端</h2>
-        <p class="desc">生产只使用一台电脑。关掉边端后约 30 秒变为离线。这一页不发送消息，也不保存平台密码。</p>
+        <p class="desc">生产只使用一台客服电脑跑边端。关掉后约 30 秒变离线。本页不发送消息，也不保存平台密码。</p>
       </div>
     </div>
+
+    <section class="page-card">
+      <h3 class="section-title">客服机怎么开（尽量少敲命令）</h3>
+      <ol class="guide-list">
+        <li>运维先把仓库放到客服机（如 <code>D:\aicustomer</code>），装好 Node 22，执行过一次 <code>pnpm install</code>。</li>
+        <li>在本页对「本机边端」点 <strong>签发令牌</strong>，复制注册令牌（只显示一次）。</li>
+        <li>客服机打开文件夹 <code>edge-kit</code>：第一次双击 <strong>首次配置.bat</strong>，填云端地址（如本站）和令牌。</li>
+        <li>以后每天双击 <strong>启动边端.bat</strong>；Chrome 里保持经营宝/来客已登录。</li>
+      </ol>
+      <p class="hint">
+        边端必须在能打开平台客服页的那台 Windows 上跑，不能在纯网页里远程启动。
+        同一时间只能一台在线。详见仓库 <code>edge-kit/说明.txt</code>。
+      </p>
+    </section>
+
     <section class="page-card">
     <el-table :data="rows" empty-text="没有边端">
       <el-table-column prop="name" label="名称" width="120" />
@@ -69,7 +84,7 @@ async function load(): Promise<void> {
 async function issue(id: string): Promise<void> {
   const result = await api<{ registration_token: string }>(`/api/v1/rpa/workers/${id}/enrollment`, { method: "POST" });
   await ElMessageBox.alert(
-    `注册令牌只显示这一次：\n${result.registration_token}\n\n边端用它换取长期凭证。不要写入仓库。`,
+    `注册令牌只显示这一次：\n\n${result.registration_token}\n\n请到客服机双击 edge-kit\\首次配置.bat，粘贴此令牌。不要发到群里、不要写入仓库。`,
     "边端注册令牌",
   );
 }
@@ -93,4 +108,38 @@ onMounted(() => {
 });
 onUnmounted(() => window.clearInterval(timer));
 </script>
+
+<style scoped>
+.section-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.page-card + .page-card {
+  margin-top: 16px;
+}
+.guide-list {
+  margin: 0 0 10px;
+  padding-left: 1.25rem;
+  color: #344054;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.guide-list li {
+  margin-bottom: 6px;
+}
+.guide-list code,
+.hint code {
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f2f4f7;
+}
+.hint {
+  margin: 0;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.55;
+}
+</style>
 

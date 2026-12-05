@@ -4,12 +4,12 @@ import { ApiException } from "../common/api-exception";
 import { PrismaService } from "../common/prisma.service";
 import type { AuthUser } from "../common/request-context";
 
-/** 自动回复范围。白名单决定谁能进 AI，名单外不建会话、不转人工。 */
+/** 自动回复范围与平台自动发送闸门。名单外不建会话；自动发送仅白名单受众可开。 */
 @Injectable()
 export class ReplyPolicyService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
-  /** 当前范围。还没保存过时按白名单，名单为空。 */
+  /** 当前范围。还没保存过时按白名单、自动发送关、名单为空。 */
   async get(actor: AuthUser) {
     const policy = await this.prisma.aiReplyPolicy.findUnique({
       where: { brandId: actor.brandId },
@@ -18,17 +18,42 @@ export class ReplyPolicyService {
     return {
       audience: policy?.audience === "all" ? "all" : "whitelist",
       names: policy?.entries.map((entry) => entry.name) ?? [],
+      auto_send_enabled: policy?.autoSendEnabled === true,
     };
   }
 
-  /** 整份替换名单。审计只记范围和人数，不把昵称再抄进日志。 */
-  async save(actor: AuthUser, input: { audience: AiReplyAudience; names: string[] }, ip?: string) {
+  /**
+   * 品牌是否允许 AI 自动在平台点发送。
+   * 必须：库内开关开 + 受众为 whitelist。「全部客户」即使误开开关也不发。
+   */
+  async isAutoSendEnabled(brandId: string): Promise<boolean> {
+    const policy = await this.prisma.aiReplyPolicy.findUnique({
+      where: { brandId },
+      select: { audience: true, autoSendEnabled: true },
+    });
+    return policy?.autoSendEnabled === true && policy.audience === "whitelist";
+  }
+
+  /** 整份替换名单与闸门。审计只记范围、人数和开关，不把昵称再抄进日志。 */
+  async save(
+    actor: AuthUser,
+    input: { audience: AiReplyAudience; names: string[]; auto_send_enabled: boolean },
+    ip?: string,
+  ) {
     const names = uniqueNames(input.names);
+    const autoSendEnabled = input.audience === "whitelist" && input.auto_send_enabled;
     await this.prisma.$transaction(async (tx) => {
       await tx.aiReplyPolicy.upsert({
         where: { brandId: actor.brandId },
-        create: { brandId: actor.brandId, audience: input.audience },
-        update: { audience: input.audience },
+        create: {
+          brandId: actor.brandId,
+          audience: input.audience,
+          autoSendEnabled,
+        },
+        update: {
+          audience: input.audience,
+          autoSendEnabled,
+        },
       });
       await tx.aiReplyWhitelistEntry.deleteMany({ where: { brandId: actor.brandId } });
       if (names.length > 0) {
@@ -44,7 +69,11 @@ export class ReplyPolicyService {
         action: "ai_reply_policy.update",
         objectType: "ai_reply_policy",
         objectId: actor.brandId,
-        summary: { audience: input.audience, name_count: names.length },
+        summary: {
+          audience: input.audience,
+          name_count: names.length,
+          auto_send_enabled: autoSendEnabled,
+        },
         ip: ip ?? null,
       },
     });

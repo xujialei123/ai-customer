@@ -4,6 +4,7 @@ import type { AuthUser } from "../common/request-context";
 import { PrismaService } from "../common/prisma.service";
 import { maskSecret, openSecret, sealSecret } from "../common/secret-cipher";
 import { AppEnv } from "../config/env";
+import { ReplyPolicyService } from "../settings/reply-policy.service";
 import { chatCompletion, embedTexts } from "./openai-compat";
 
 export const LLM_PURPOSES = ["planner", "generator", "embedding", "rerank", "summary"] as const;
@@ -37,6 +38,7 @@ export class LlmConfigService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AppEnv) private readonly env: AppEnv,
+    @Inject(ReplyPolicyService) private readonly replyPolicy: ReplyPolicyService,
   ) {}
 
   async listProviders(actor: AuthUser) {
@@ -302,9 +304,10 @@ export class LlmConfigService {
   }
 
   async status(actor: AuthUser) {
-    const [chat, embedding] = await Promise.all([
+    const [chat, embedding, autoSend] = await Promise.all([
       this.resolve(actor.brandId, "generator"),
       this.resolve(actor.brandId, "embedding"),
+      this.replyPolicy.isAutoSendEnabled(actor.brandId),
     ]);
     return {
       chat: {
@@ -324,7 +327,7 @@ export class LlmConfigService {
         api_key_masked: embedding.apiKeyMasked,
         timeout_ms: embedding.timeoutMs,
       },
-      auto_send_enabled: this.env.autoSendEnabled,
+      auto_send_enabled: autoSend,
     };
   }
 

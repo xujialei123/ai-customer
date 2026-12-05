@@ -3,7 +3,10 @@
     <div class="page-head">
       <div>
         <h2>监控</h2>
-        <p class="desc">整体状态 {{ overview?.status ?? "—" }}。AI 出站发送队列保持关闭。</p>
+        <p class="desc">
+          整体状态 {{ overview?.status ?? "—" }}。
+          自动发送：{{ autoSendLabel }}。
+        </p>
       </div>
       <el-button @click="load">刷新</el-button>
     </div>
@@ -18,7 +21,7 @@
       <el-descriptions-item label="待接管">{{ overview.queues.waiting_takeovers }}</el-descriptions-item>
       <el-descriptions-item label="边端任务">{{ overview.queues.pending_rpa_tasks }}</el-descriptions-item>
       <el-descriptions-item label="未关异常">{{ overview.queues.open_incidents }}</el-descriptions-item>
-      <el-descriptions-item label="自动发送">关闭</el-descriptions-item>
+      <el-descriptions-item label="自动发送">{{ autoSendLabel }}</el-descriptions-item>
     </el-descriptions>
     </section>
     <section class="page-card page-section">
@@ -36,7 +39,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { api } from "../api";
 
 interface Overview {
@@ -46,17 +49,25 @@ interface Overview {
     database: string;
     redis: string;
     disk: { level: string };
-    llm: { chat_configured: boolean; embedding_configured: boolean };
+    llm: { chat_configured: boolean; embedding_configured: boolean; auto_send_enabled?: boolean };
   };
   queues: {
     waiting_takeovers: number;
     pending_rpa_tasks: number;
     open_incidents: number;
+    ai_outbound_send?: string;
   };
   workers: { code: string; role: string; status: string; last_heartbeat_at: string | null }[];
 }
 
 const overview = ref<Overview | null>(null);
+
+const autoSendLabel = computed(() => {
+  const queue = overview.value?.queues.ai_outbound_send;
+  if (queue === "whitelist_only") return "白名单自测开闸";
+  if (overview.value?.dependencies.llm.auto_send_enabled) return "已开（须白名单）";
+  return "关闭";
+});
 
 function formatTime(value: string): string {
   return new Intl.DateTimeFormat("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(value));

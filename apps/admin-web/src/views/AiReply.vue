@@ -3,11 +3,11 @@
     <div class="page-head">
       <div>
         <h2>自动回复</h2>
-        <p class="desc">白名单昵称进入 AI。名单外不入库、不回复。边端仍不会在平台页面自动点发送。</p>
+        <p class="desc">白名单昵称进入 AI。名单外不入库、不回复。平台自动点发送仅在下方开关开启且范围为白名单时生效。</p>
       </div>
     </div>
     <section class="page-card">
-      <el-radio-group v-model="audience">
+      <el-radio-group v-model="audience" @change="onAudienceChange">
         <el-radio value="whitelist">仅白名单</el-radio>
         <el-radio value="all">全部客户</el-radio>
       </el-radio-group>
@@ -19,6 +19,17 @@
         placeholder="一行一个昵称。仅白名单时生效。"
         :disabled="audience !== 'whitelist'"
       />
+      <div class="auto-send">
+        <el-switch
+          v-model="autoSendEnabled"
+          :disabled="!canWrite || audience !== 'whitelist'"
+          active-text="平台自动发送"
+          inactive-text="仅生成建议"
+        />
+        <p class="hint">
+          开启后，白名单会话可创建发送任务并由边端在平台点发送。选「全部客户」时此开关无效且保存时会强制关闭。
+        </p>
+      </div>
       <el-button v-if="canWrite" type="primary" @click="save">保存</el-button>
     </section>
   </div>
@@ -30,29 +41,49 @@ import { ElMessage } from "element-plus";
 import { api } from "../api";
 import { useSession } from "../session";
 
+type AiReplySettings = {
+  audience: "all" | "whitelist";
+  names: string[];
+  auto_send_enabled: boolean;
+};
+
 const session = useSession();
 const canWrite = computed(() => session.permissions.includes("config.write"));
 const audience = ref<"all" | "whitelist">("whitelist");
 const namesText = ref("");
+const autoSendEnabled = ref(false);
 
-/** 打开页面时读当前范围和名单。没配过时接口按白名单返回。 */
-async function load(): Promise<void> {
-  const result = await api<{ audience: "all" | "whitelist"; names: string[] }>("/api/v1/settings/ai-reply");
-  audience.value = result.audience;
-  namesText.value = result.names.join("\n");
+function onAudienceChange(value: string | number | boolean | undefined): void {
+  if (value !== "whitelist") autoSendEnabled.value = false;
 }
 
-/** 保存范围。一行一个昵称，空行丢掉。选全部客户时名单仍会存着，但不会拿来过滤。 */
+/** 打开页面时读当前范围、名单和自动发送闸门。没配过时接口按白名单、发送关返回。 */
+async function load(): Promise<void> {
+  const result = await api<AiReplySettings>("/api/v1/settings/ai-reply");
+  audience.value = result.audience;
+  namesText.value = result.names.join("\n");
+  autoSendEnabled.value = result.auto_send_enabled === true;
+}
+
+/** 保存范围与闸门。一行一个昵称；全部客户时服务端会关掉自动发送。 */
 async function save(): Promise<void> {
   try {
     const names = namesText.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
-    const result = await api<{ audience: "all" | "whitelist"; names: string[] }>("/api/v1/settings/ai-reply", {
+    const result = await api<AiReplySettings>("/api/v1/settings/ai-reply", {
       method: "PUT",
-      body: JSON.stringify({ audience: audience.value, names }),
+      body: JSON.stringify({
+        audience: audience.value,
+        names,
+        auto_send_enabled: autoSendEnabled.value,
+      }),
     });
     audience.value = result.audience;
     namesText.value = result.names.join("\n");
-    ElMessage.success(audience.value === "all" ? "已改为全部客户" : "已保存白名单");
+    autoSendEnabled.value = result.auto_send_enabled === true;
+    const sendNote = result.auto_send_enabled ? "，已开平台自动发送" : "，平台自动发送关闭";
+    ElMessage.success(
+      (result.audience === "all" ? "已改为全部客户" : "已保存白名单") + sendNote,
+    );
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "保存失败");
   }
@@ -67,5 +98,6 @@ onMounted(() => {
 
 <style scoped>
 .names { display: block; max-width: 480px; margin: 16px 0; }
+.auto-send { margin: 0 0 16px; max-width: 520px; }
+.hint { margin: 8px 0 0; color: var(--el-text-color-secondary); font-size: 13px; line-height: 1.5; }
 </style>
-

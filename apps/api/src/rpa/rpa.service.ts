@@ -4,9 +4,9 @@ import { contractAcceptsSend, workerLiveness } from "@aic/contracts";
 import { ApiException } from "../common/api-exception";
 import { PrismaService } from "../common/prisma.service";
 import type { AuthUser } from "../common/request-context";
-import { AppEnv } from "../config/env";
 import { acceptIngressBatch, type IngressItem } from "../message/ingress";
 import { MessageService } from "../message/message.service";
+import { ReplyPolicyService } from "../settings/reply-policy.service";
 import { applyAck, applyClaim, ClaimRejected } from "./claim";
 import { openSendUnknownIncident, recordPlatformFaults, scanWorkerIncidents } from "../incident/scan";
 import { RecordingService } from "../platform-recording/recording.service";
@@ -36,16 +36,14 @@ export class RpaService {
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
-    @Inject(AppEnv) private readonly env: AppEnv,
     @Inject(MessageService) private readonly messages: MessageService,
     @Inject(RecordingService) private readonly recording: RecordingService,
+    @Inject(ReplyPolicyService) private readonly replyPolicy: ReplyPolicyService,
   ) {}
 
-  /** 白名单自测开闸。受众不是 whitelist 时始终 false。 */
-  private async autoSendForBrand(brandId: string): Promise<boolean> {
-    if (!this.env.autoSendEnabled) return false;
-    const policy = await this.prisma.aiReplyPolicy.findUnique({ where: { brandId } });
-    return policy?.audience === "whitelist";
+  /** 管理端自动发送开闸且受众为白名单。 */
+  private autoSendForBrand(brandId: string): Promise<boolean> {
+    return this.replyPolicy.isAutoSendEnabled(brandId);
   }
 
   async list(actor: AuthUser) {
@@ -181,7 +179,7 @@ export class RpaService {
       include: { entries: { orderBy: { createdAt: "asc" } } },
     });
     const audience = policy?.audience === "all" ? "all" : "whitelist";
-    const autoSend = this.env.autoSendEnabled && audience === "whitelist";
+    const autoSend = await this.replyPolicy.isAutoSendEnabled(worker.brandId);
     const directive = await this.recording.directiveForWorker(worker.brandId, worker.id);
     const recordedPacks = await this.recording.publishedPacksForBrand(worker.brandId);
     return {
@@ -255,7 +253,7 @@ export class RpaService {
     for (const task of tasks) {
       const senderType = task.message?.senderType ?? null;
       const humanOutbound = senderType === "human";
-      // AI / 系统模板仍受 AUTO_SEND 闸门；人工工作台回复不受此限。
+      // AI / 系统模板仍受管理端自动发送闸门；人工工作台回复不受此限。
       if (!humanOutbound && !autoSend) continue;
       let maySend = false;
       if (task.messageId) {

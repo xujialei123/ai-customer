@@ -2,13 +2,13 @@ import { HttpStatus, Inject, Injectable } from "@nestjs/common";
 import { ApiException } from "../common/api-exception";
 import { PrismaService } from "../common/prisma.service";
 import type { AuthUser } from "../common/request-context";
-import { AppEnv } from "../config/env";
+import { ReplyPolicyService } from "../settings/reply-policy.service";
 
 @Injectable()
 export class AiRunService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
-    @Inject(AppEnv) private readonly env: AppEnv,
+    @Inject(ReplyPolicyService) private readonly replyPolicy: ReplyPolicyService,
   ) {}
 
   async list(
@@ -53,7 +53,7 @@ export class AiRunService {
         completion_tokens: row.completionTokens,
         created_at: row.createdAt,
       })),
-      auto_send_enabled: this.env.autoSendEnabled,
+      auto_send_enabled: await this.replyPolicy.isAutoSendEnabled(actor.brandId),
     };
   }
 
@@ -80,7 +80,7 @@ export class AiRunService {
       guard_result: row.guardResult,
       cited_chunk_ids: row.citedChunkIds,
       created_at: row.createdAt,
-      auto_send_enabled: this.env.autoSendEnabled,
+      auto_send_enabled: await this.replyPolicy.isAutoSendEnabled(actor.brandId),
     };
   }
 }

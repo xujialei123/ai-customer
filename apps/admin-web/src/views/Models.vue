@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2>模型配置</h2>
-        <p class="desc">可在此维护供应商与默认模型；密钥加密入库并打码展示。未配置时回退环境变量。自动发送始终关闭。</p>
+        <p class="desc">可在此维护供应商与默认模型；密钥加密入库并打码展示。未配置时回退环境变量。平台自动发送请到「自动回复」页配置。</p>
       </div>
       <el-button @click="load">刷新</el-button>
     </div>
@@ -32,7 +32,7 @@
         <el-descriptions-item label="嵌入维度">{{ status.embedding.dimensions }}</el-descriptions-item>
         <el-descriptions-item label="嵌入密钥">{{ status.embedding.api_key_masked || "未配置" }}</el-descriptions-item>
         <el-descriptions-item label="嵌入可用">{{ status.embedding.configured ? "是" : "否" }}</el-descriptions-item>
-        <el-descriptions-item label="自动发送">关闭</el-descriptions-item>
+        <el-descriptions-item label="自动发送">{{ status.auto_send_enabled ? "白名单开闸" : "关闭" }}</el-descriptions-item>
       </el-descriptions>
       <p v-if="effectiveProbe" class="probe-line" :class="effectiveProbe.ok ? 'ok' : 'fail'">
         {{ effectiveProbe.ok ? "通过" : "失败" }} · {{ effectiveProbe.detail }} · {{ effectiveProbe.latency_ms }}ms

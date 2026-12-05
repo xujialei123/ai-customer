@@ -36,6 +36,7 @@ import { scanUnrepliedIncidents } from "../incident/scan";
 import { notifyUnclaimedTakeovers } from "../notify/unclaimed";
 import { enqueueWecomNotice } from "../notify/enqueue";
 import { RuleService } from "../rules/rule.service";
+import { ReplyPolicyService } from "../settings/reply-policy.service";
 import { WorkspaceGateway } from "../realtime/workspace.gateway";
 
 /** 客户、会话和工作台回复。真正的去重和待发送规则在 ingress、reply 里。 */
@@ -51,6 +52,7 @@ export class MessageService {
     @Inject(RuleService) private readonly rules: RuleService,
     @Inject(PromptService) private readonly prompts: PromptService,
     @Inject(LlmConfigService) private readonly llm: LlmConfigService,
+    @Inject(ReplyPolicyService) private readonly replyPolicy: ReplyPolicyService,
     @Inject(WorkspaceGateway) private readonly workspace: WorkspaceGateway,
   ) {}
 
@@ -238,7 +240,7 @@ export class MessageService {
 
   /**
    * 按最后一条顾客消息生成建议或转人工说明。
-   * 默认只写 ai_runs。白名单自测且 AUTO_SEND_ENABLED 时才写出站与 rpa_tasks。
+   * 默认只写 ai_runs。管理端开启自动发送且受众为白名单时才写出站与 rpa_tasks。
    * 模型没配置时不编一句顾客回复。
    */
   async suggest(actor: AuthUser, conversationId: string) {
@@ -461,7 +463,7 @@ export class MessageService {
     }
   }
 
-  /** 仅 AUTO_SEND_ENABLED + 白名单受众时创建发送任务。全部客户一律不发。 */
+  /** 管理端开启自动发送且受众为白名单时创建发送任务。全部客户一律不发。 */
   private async enqueueWhitelistAutoSend(input: {
     brandId: string;
     conversationId: string;
@@ -470,12 +472,7 @@ export class MessageService {
     nickname: string;
     platformCode: string;
   }): Promise<void> {
-    if (!this.env.autoSendEnabled) return;
-    const policy = await this.prisma.aiReplyPolicy.findUnique({ where: { brandId: input.brandId } });
-    if (policy?.audience !== "whitelist") {
-      this.log.warn("AUTO_SEND_ENABLED 已开，但回复范围不是白名单，跳过自动发送");
-      return;
-    }
+    if (!(await this.replyPolicy.isAutoSendEnabled(input.brandId))) return;
     const identity = await this.prisma.conversation.findUnique({
       where: { id: input.conversationId },
       select: { identity: { select: { nickname: true } } },

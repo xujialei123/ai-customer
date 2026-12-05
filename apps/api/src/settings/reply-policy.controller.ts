@@ -7,6 +7,7 @@ import { ReplyPolicyService } from "./reply-policy.service";
 const saveSchema = z.object({
   audience: z.enum(["all", "whitelist"]),
   names: z.array(z.string()).max(200),
+  auto_send_enabled: z.boolean().default(false),
 }).strict();
 
 @Controller()

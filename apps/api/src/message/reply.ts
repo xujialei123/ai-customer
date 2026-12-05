@@ -284,7 +284,7 @@ export async function createHumanReply(
           expiresAt: new Date(now.getTime() + HUMAN_REPLY_TTL_MS),
         },
       });
-      // 人工出站不受 AUTO_SEND 闸门限制；边端按昵称打开会话后点发送。
+      // 人工出站不受管理端自动发送闸门限制；边端按昵称打开会话后点发送。
       await tx.rpaTask.create({
         data: {
           platformAccountId: current.platformAccountId,

@@ -1,22 +1,23 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { AppEnv } from "../config/env";
 import type { AuthUser } from "../common/request-context";
 import { PrismaService } from "../common/prisma.service";
 import { RedisService } from "../common/redis.service";
 import { checkDiskSpace } from "../health/disk";
 import { LlmConfigService } from "../ai/llm-config.service";
+import { ReplyPolicyService } from "../settings/reply-policy.service";
 
 @Injectable()
 export class MonitorService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(RedisService) private readonly redis: RedisService,
-    @Inject(AppEnv) private readonly env: AppEnv,
     @Inject(LlmConfigService) private readonly llm: LlmConfigService,
+    @Inject(ReplyPolicyService) private readonly replyPolicy: ReplyPolicyService,
   ) {}
 
   async overview(actor: AuthUser) {
-    const [database, redis, disk, openIncidents, waitingTakeovers, pendingRpa, workers, chat, embedding] = await Promise.all([
+    const [database, redis, disk, openIncidents, waitingTakeovers, pendingRpa, workers, chat, embedding, autoSend] =
+      await Promise.all([
       this.prisma.ping(),
       this.redis.ping(),
       checkDiskSpace(process.cwd()),
@@ -33,11 +34,12 @@ export class MonitorService {
       }),
       this.llm.resolve(actor.brandId, "generator"),
       this.llm.resolve(actor.brandId, "embedding"),
+      this.replyPolicy.isAutoSendEnabled(actor.brandId),
     ]);
     const llm = {
       chat_configured: chat.configured,
       embedding_configured: embedding.configured,
-      auto_send_enabled: this.env.autoSendEnabled,
+      auto_send_enabled: autoSend,
     };
 
     const diskLevel =
@@ -63,7 +65,7 @@ export class MonitorService {
         waiting_takeovers: waitingTakeovers,
         pending_rpa_tasks: pendingRpa,
         open_incidents: openIncidents,
-        ai_outbound_send: this.env.autoSendEnabled ? "whitelist_only" : "disabled",
+        ai_outbound_send: autoSend ? "whitelist_only" : "disabled",
       },
       workers: workers.map((row) => ({
         code: row.code,

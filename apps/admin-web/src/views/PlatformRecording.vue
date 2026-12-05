@@ -4,16 +4,72 @@
       <div>
         <h2>平台录制</h2>
         <p class="desc">
-          动态登记平台 → 在测试账号页按提示点选 → 地标试跑 → 发布选择器包。
-          只存 CSS，不存脚本；不会自学陌生站点。
+          给没有内置适配器的客服页接入：登记平台 → Chrome 点选槽位 → 试跑 → 发布。
+          只存 CSS，不存脚本；美团 / 抖音请走内置适配器，勿在此重复登记。
         </p>
       </div>
       <el-button @click="reload">刷新</el-button>
     </div>
 
+    <section class="page-card guide">
+      <div class="guide-head">
+        <h3 class="section-title">操作引导</h3>
+        <el-button link type="primary" @click="guideOpen = !guideOpen">
+          {{ guideOpen ? "收起" : "展开" }}
+        </el-button>
+      </div>
+      <ol v-show="guideOpen" class="guide-steps">
+        <li>
+          <strong>准备边端</strong>
+          <span>边端在线；本机 Chrome 已打开<strong>测试账号</strong>的目标客服页（勿用正式大流量号试录）。</span>
+        </li>
+        <li>
+          <strong>新增平台配置</strong>
+          <span>填写平台码与名称（如 <code>kuaishou_im</code>），点「新增配置」。平台码勿用 <code>meituan</code> / <code>douyin</code>。</span>
+        </li>
+        <li>
+          <strong>开始采集</strong>
+          <span>在列表点「开始采集」→ 可选边端与 URL 包含串 →「确认开始」。边端下一轮心跳会进入录制；Chrome 页顶会出现红色「录制中」条。</span>
+        </li>
+        <li>
+          <strong>按提示点选</strong>
+          <span>
+            严格按当前红条 / 本页提示，在客服页点对应元素。常见顺序：
+            <template v-if="slots.length">
+              <span v-for="(s, i) in slots" :key="s.key">
+                {{ i ? " → " : "" }}{{ s.label }}{{ s.required ? "" : "（可选）" }}
+              </span>
+            </template>
+            <template v-else>会话列表 → 单条会话 → 消息区 → 输入框 → 发送按钮等</template>
+            。点错可「取消录制」重来；可选槽位可「跳过」或「手动填选择器」。
+          </span>
+        </li>
+        <li>
+          <strong>生成草稿包</strong>
+          <span>必填齐后点「生成草稿包」。下方会出现草稿版本。</span>
+        </li>
+        <li>
+          <strong>地标试跑</strong>
+          <span>对草稿点「地标试跑」，等边端心跳执行。试跑列显示「通过」再发布；未通过请重录或改选择器。</span>
+        </li>
+        <li>
+          <strong>发布并绑账号</strong>
+          <span>
+            点「发布」后，到「平台账号」绑定该平台的<strong>测试账号</strong>。
+            自动回复保持<strong>白名单</strong>；发布后边端用选择器包只读入库，AI 自动发仍受管理端「自动回复」开关 + 白名单闸门。
+          </span>
+        </li>
+      </ol>
+      <ul v-show="guideOpen" class="guide-notes">
+        <li>同一时间只录一个会话；录制中请勿在目标页乱点其它控件。</li>
+        <li>不会对陌生站点自学收发；结果不含可执行脚本。</li>
+        <li>身份按昵称暂记，不与美团 / 抖音会话自动合并。</li>
+      </ul>
+    </section>
+
     <section class="page-card">
-      <h3 class="section-title">录制平台配置</h3>
-      <p class="hint">这里是动态配置，不是写死下拉。新增后即可对这条配置开始采集。勿用 meituan / douyin。</p>
+      <h3 class="section-title">1. 录制平台配置</h3>
+      <p class="hint">先新增一条配置，再在表格右侧「开始采集」。平台码全局唯一，勿与内置 meituan / douyin 冲突。</p>
       <el-form class="add-form" label-width="72px" @submit.prevent="ensurePlatform">
         <el-form-item label="平台码">
           <el-input v-model="platformForm.code" placeholder="如 kuaishou_im" />
@@ -51,7 +107,11 @@
     </section>
 
     <section v-if="startTarget" class="page-card">
-      <h3 class="section-title">采集参数 · {{ startTarget.name }}（{{ startTarget.code }}）</h3>
+      <h3 class="section-title">2. 采集参数 · {{ startTarget.name }}（{{ startTarget.code }}）</h3>
+      <p class="hint">
+        「URL 包含」用于限制只在匹配标签页录制（如域名片段）；留空则首次点击页自动记主机。
+        确认前请保证 Chrome 里已打开对应客服页。
+      </p>
       <el-form label-width="100px" style="max-width: 560px">
         <el-form-item label="边端（可选）">
           <div class="chip-row">
@@ -92,17 +152,18 @@
     </section>
 
     <section v-if="session" class="page-card">
-      <h3 class="section-title">采集进度</h3>
-      <p>
+      <h3 class="section-title">3. 采集进度</h3>
+      <p class="hint">
         状态：{{ session.status }} · 进度 {{ session.progress.filled }}/{{ session.progress.total }}
-        · 必填{{ session.progress.required_done ? "已齐" : "未齐" }}
+        · 必填{{ session.progress.required_done ? "已齐" : "未齐" }}。
+        请只点当前提示的那一处；点完本页会自动刷新槽位选择器。
       </p>
       <el-alert
         v-if="session.instruction"
         type="warning"
         :closable="false"
         :title="session.current_label || session.current_slot || ''"
-        :description="`请在 Chrome 客服页点击：${session.instruction}。页面顶部会出现红色「录制中」条。`"
+        :description="`请在 Chrome 客服页点击：${session.instruction}。页面顶部会出现红色「录制中」条；点选成功后会进入下一槽位。`"
         style="margin-bottom: 12px"
       />
       <el-table :data="slotRows" size="small">
@@ -123,8 +184,12 @@
     </section>
 
     <section class="page-card">
-      <h3 class="section-title">选择器包 · 试跑 · 发布</h3>
-      <el-table :data="packs" empty-text="还没有选择器包">
+      <h3 class="section-title">4. 选择器包 · 试跑 · 发布</h3>
+      <p class="hint">
+        草稿先「地标试跑」→ 试跑列显示「通过」后再「发布」。
+        发布后到「平台账号」绑测试号；未试跑通过不建议直接上正式账号。
+      </p>
+      <el-table :data="packs" empty-text="还没有选择器包；完成上方采集并生成草稿后会出现在这里">
         <el-table-column prop="platform_name" label="平台" width="120" />
         <el-table-column prop="version_no" label="版本" width="70" />
         <el-table-column prop="status" label="状态" width="100" />
@@ -204,6 +269,7 @@ const platformForm = reactive({ code: "", name: "" });
 const startForm = reactive({ worker_id: "", url_patterns_text: "", skip_optional: false });
 const manualOpen = ref(false);
 const manualCss = ref("");
+const guideOpen = ref(true);
 let timer = 0;
 
 const slotRows = computed(() => slots.value);
@@ -387,6 +453,58 @@ onUnmounted(() => window.clearInterval(timer));
   margin: 0 0 12px;
   color: #667085;
   font-size: 13px;
+  line-height: 1.55;
+}
+.guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.guide-head .section-title {
+  margin-bottom: 0;
+}
+.guide-steps {
+  margin: 8px 0 0;
+  padding-left: 1.25rem;
+  color: #344054;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.guide-steps li {
+  margin-bottom: 10px;
+}
+.guide-steps li strong {
+  display: inline;
+  margin-right: 6px;
+  color: #101828;
+}
+.guide-steps li span {
+  color: #475467;
+}
+.guide-steps code {
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f2f4f7;
+  color: #344054;
+}
+.guide-notes {
+  margin: 4px 0 0;
+  padding: 10px 12px 10px 1.5rem;
+  border-radius: 8px;
+  background: #f9fafb;
+  border: 1px solid #eaecf0;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.guide-notes li {
+  margin-bottom: 4px;
+}
+.guide-notes li:last-child {
+  margin-bottom: 0;
 }
 .add-form {
   display: grid;
