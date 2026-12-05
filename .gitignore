@@ -3,6 +3,9 @@ dist/
 .turbo/
 .env
 .env.local
+.env.supabase
+.env.*
+!.env.example
 *.log
 coverage/
 .DS_Store
