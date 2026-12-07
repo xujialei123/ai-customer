@@ -31,10 +31,27 @@ execFileSync("pnpm", ["build:packages"], { cwd: root, stdio: "inherit", shell: t
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
-for (const name of ["首次配置.bat", "启动边端.bat", "停止边端.bat", "重启边端.bat", "说明.txt"]) {
+// bat 用 ASCII 正文，避免 CMD 把 UTF-8 中文解析坏导致闪退；说明用 UTF-8 BOM 方便记事本。
+const portableFiles = [
+  "首次配置.bat",
+  "启动边端.bat",
+  "停止边端.bat",
+  "重启边端.bat",
+  "1-setup.bat",
+  "2-start.bat",
+  "3-stop.bat",
+  "4-restart.bat",
+  "说明.txt",
+];
+for (const name of portableFiles) {
   const from = join(portableKit, name);
   if (!existsSync(from)) throw new Error(`缺少便携模板：${from}`);
-  cpSync(from, join(outDir, name));
+  const to = join(outDir, name);
+  if (name.endsWith(".txt")) {
+    writeFileSync(to, `\uFEFF${readFileSync(from, "utf8").replace(/^\uFEFF/, "")}`, "utf8");
+  } else {
+    cpSync(from, to);
+  }
 }
 
 writeFileSync(
@@ -48,6 +65,7 @@ writeFileSync(
       scripts: {
         edge: "pnpm --filter @aic/rpa-worker start",
         "edge:enroll": "node scripts/edge-enroll.mjs",
+        "edge:setup": "node scripts/edge-first-setup.mjs",
       },
       devDependencies: {
         tsx: "^4.19.3",
@@ -67,6 +85,7 @@ writeFileSync(
 
 mkdirSync(join(outDir, "scripts"), { recursive: true });
 cpSync(join(root, "scripts", "edge-enroll.mjs"), join(outDir, "scripts", "edge-enroll.mjs"));
+cpSync(join(root, "scripts", "edge-first-setup.mjs"), join(outDir, "scripts", "edge-first-setup.mjs"));
 
 copyPackage("contracts");
 copyPackage("logger");

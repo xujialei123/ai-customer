@@ -1,59 +1,57 @@
 @echo off
-chcp 65001 >nul
-set PYTHONUTF8=1
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
+title AIC Edge Restart
 
 echo.
-echo === 重启边端 ===
-echo 先停止占用锁的边端进程，再重新启动。
-echo 不会用 taskkill /T，不会故意关掉 Chrome。
+echo === Restart AIC Edge ===
+echo Stop lock holder, then start again. Will NOT use taskkill /T.
 echo.
 
 set "LOCK=%TEMP%\aic-edge.lock"
 if exist "%LOCK%" (
   set /p PID=<"%LOCK%"
   if not "!PID!"=="" (
-    echo 正在停止 PID !PID! ...
+    echo Stopping PID !PID! ...
     taskkill /PID !PID! /F >nul 2>nul
   )
   del /f /q "%LOCK%" 2>nul
-  echo 旧进程已清理。
+  echo Old process cleaned.
 ) else (
-  echo 未发现运行中的边端锁，直接启动。
+  echo No running edge lock. Starting directly.
 )
 
 timeout /t 1 /nobreak >nul
 
 if not exist ".env" (
-  echo 缺少 .env，请先双击「首次配置.bat」。
-  pause
-  exit /b 1
+  echo [ERROR] Missing .env. Run 1-setup.bat first.
+  goto END
 )
 
 findstr /b /c:"EDGE_WORKER_TOKEN=" ".env" >nul 2>nul
 if errorlevel 1 (
-  echo .env 里没有 EDGE_WORKER_TOKEN，请先双击「首次配置.bat」。
-  pause
-  exit /b 1
+  echo [ERROR] EDGE_WORKER_TOKEN missing in .env. Run 1-setup.bat first.
+  goto END
 )
 
 where pnpm >nul 2>nul
 if errorlevel 1 (
-  echo 未找到 pnpm。请先安装 Node.js 22+，再执行: corepack enable
-  pause
-  exit /b 1
+  echo [ERROR] pnpm not found. Install Node 22+, then: corepack enable
+  goto END
 )
 
 if not exist "node_modules\" (
-  echo 缺少 node_modules，请先双击「首次配置.bat」完成安装。
-  pause
-  exit /b 1
+  echo [ERROR] Missing node_modules. Run First Setup bat first.
+  goto END
 )
 
 echo.
-echo 正在启动边端 ...
+echo Starting edge ...
 call pnpm edge
 echo.
-echo 边端已退出。
+echo Edge process exited.
+
+:END
+echo.
 pause
+endlocal

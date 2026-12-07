@@ -17,3 +17,15 @@ backups/
 artifacts/
 logs/*
 !logs/.gitkeep
+
+# 本地临时运维/诊断脚本，不入库
+tmp-*.py
+tmp-*.js
+tmp-*.mjs
+tmp-*.ts
+tmp-*.sh
+tmp-*.ps1
+tmp-*.txt
+tmp-*.json
+tmp-*.log
+tmp/

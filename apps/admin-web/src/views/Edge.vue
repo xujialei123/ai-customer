@@ -123,7 +123,7 @@ async function downloadKit(): Promise<void> {
 async function issue(id: string): Promise<void> {
   const result = await api<{ registration_token: string }>(`/api/v1/rpa/workers/${id}/enrollment`, { method: "POST" });
   await ElMessageBox.alert(
-    `注册令牌只显示这一次：\n\n${result.registration_token}\n\n请到客服机解压目录双击「首次配置.bat」，粘贴此令牌。不要发到群里、不要写入仓库。`,
+    `注册令牌只显示这一次：\n\n${result.registration_token}\n\n请到客服机解压目录双击「首次配置.bat」（或 1-setup.bat），按提示粘贴云端地址和此令牌。不要发到群里、不要写入仓库。`,
     "边端注册令牌",
   );
 }
