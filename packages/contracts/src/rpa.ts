@@ -3,6 +3,8 @@
  * 选择器版本来自 2026-11 的实机页面。这里只判断该看哪一页、能不能占坑，不点击、不登录。
  */
 
+import { replyNameListed } from "./ai-reply";
+
 export const SELECTOR_PACK_VERSION = "2026-11";
 export const EDGE_CONTRACT_VERSION = "1";
 /** 占坑没确认前，20 秒内不允许另一轮再点发送。 */
@@ -124,6 +126,30 @@ export function listNeedsAttention(rows: ListedSession[]): boolean {
   return rows.some((row) => row.unread > 0 || row.pendingReply);
 }
 
+/**
+ * 白名单模式下：只有「会点开的」未读才算占住平台（唯一昵称且在名单内）。
+ * 否则名单外未读会永远占住美团，抖音标签再也切不过去。
+ */
+export function listNeedsAttentionScoped(
+  rows: ListedSession[],
+  input: { audience: "all" | "whitelist"; names: string[] },
+): boolean {
+  if (input.audience === "all") return listNeedsAttention(rows);
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const name = row.name.trim();
+    if (!name) continue;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return rows.some((row) => {
+    const name = row.name.trim();
+    if (!name) return false;
+    if (row.unread <= 0 && !row.pendingReply) return false;
+    if ((counts.get(name) ?? 0) > 1) return false;
+    return replyNameListed(input.names, name);
+  });
+}
+
 /** 同一屏两张同名卡都不能当已确认的顾客。巡检只标记，不点开。 */
 export function hasDuplicateNames(rows: { name: string }[]): boolean {
   const seen = new Set<string>();
@@ -137,8 +163,8 @@ export function hasDuplicateNames(rows: { name: string }[]): boolean {
 }
 
 /**
- * 美团还有未读时，本轮不把前台切到抖音。
- * 列表没读到也不能当成空闲。
+ * 先看当前浏览器前台 tab：它还有未读/待回复就本轮不切走，清完再换平台。
+ * 当前 tab 空闲后：美团列表没读到或仍有未读时再切美团；否则才看抖音。
  * 抖音空闲看过之后进入冷却，避免每轮抢焦点；抖音自己还有未读时冷却让路。
  */
 export function planPatrol(input: {
@@ -147,6 +173,8 @@ export function planPatrol(input: {
   meituanBusy: boolean;
   meituanListReady?: boolean;
   douyinBusy?: boolean;
+  /** 浏览器当前前台客服 tab；未知时按 none，退回「先美团后抖音」。 */
+  currentTab?: "meituan" | "douyin" | "none";
   now?: number;
   douyinCooldownUntil?: number;
 }): PatrolPlan {
@@ -154,6 +182,7 @@ export function planPatrol(input: {
   const now = input.now ?? 0;
   const cooling = (input.douyinCooldownUntil ?? 0) > now;
   const douyinBusy = Boolean(input.douyinBusy);
+  const current = input.currentTab ?? "none";
   if (input.meituan === "login_required" && input.douyin === "login_required") {
     return { focus: "none", reason: "美团经营宝和抖音来客都需要登录" };
   }
@@ -163,11 +192,23 @@ export function planPatrol(input: {
   if (input.douyin === "login_required" && input.meituan !== "ready") {
     return { focus: "none", reason: "抖音来客需要登录" };
   }
+
+  // 当前前台还有事：先处理完，避免抖音未读没清就被美团未读抢走焦点（反之亦然）。
+  if (current === "douyin" && input.douyin === "ready" && douyinBusy) {
+    return { focus: "douyin", reason: "当前是抖音且还有未读，本轮不切走" };
+  }
+  if (current === "meituan" && input.meituan === "ready" && (!listReady || input.meituanBusy)) {
+    return {
+      focus: "meituan",
+      reason: listReady ? "当前是美团且还有未读，本轮不切走" : "当前是美团且列表没读到，本轮不切走",
+    };
+  }
+
   if (input.meituan === "ready" && !listReady) {
     return { focus: "meituan", reason: "美团列表没读到，本轮不切到抖音" };
   }
   if (input.meituan === "ready" && input.meituanBusy) {
-    return { focus: "meituan", reason: "美团还有未读，本轮不切到抖音" };
+    return { focus: "meituan", reason: "美团还有未读，本轮切到美团" };
   }
   if (input.douyin === "ready" && cooling && !douyinBusy) {
     return { focus: "none", reason: "抖音冷却中，本轮不重复切到前台" };

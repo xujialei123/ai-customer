@@ -1,29 +1,106 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { guardModelReply, planCustomerTurn, scrubPlatformNames } from "./suggest-turn";
+import {
+  classifyCustomerIntent,
+  guardModelReply,
+  planCustomerTurn,
+  scrubPlatformNames,
+} from "./suggest-turn";
 
-const base = { serviceMode: "ai", modelConfigured: false, hasStructuredPrice: false, hasStructuredSla: false };
+const base = {
+  serviceMode: "ai",
+  modelConfigured: false,
+  hasStructuredPrice: false,
+  hasStructuredSla: false,
+  hasKnowledgeEvidence: false,
+};
 
-test("价格和时效没有结构化表时转人工", () => {
-  assert.equal(planCustomerTurn({ ...base, customerText: "是否免费上门取送？" }).reason, "needs_price_table");
-  assert.equal(planCustomerTurn({ ...base, customerText: "大概几天可以洗完送回？" }).reason, "needs_sla_table");
+test("意图：闲聊/问候 vs 咨询 vs 要人工", () => {
+  assert.equal(classifyCustomerIntent("你好"), "chitchat");
+  assert.equal(classifyCustomerIntent("哈喽"), "chitchat");
+  assert.equal(classifyCustomerIntent("干嘛呢"), "chitchat");
+  assert.equal(classifyCustomerIntent("无语了"), "chitchat");
+  assert.equal(classifyCustomerIntent("？"), "chitchat");
+  assert.equal(classifyCustomerIntent("是否免费上门取送？"), "consultation");
+  assert.equal(classifyCustomerIntent("大概几天可以洗完送回？"), "consultation");
+  assert.equal(classifyCustomerIntent("怎么预约上门取件？"), "consultation");
+  assert.equal(classifyCustomerIntent("服务范围是多少"), "consultation");
+  assert.equal(classifyCustomerIntent("网点在哪里"), "consultation");
+  assert.equal(classifyCustomerIntent("转人工"), "handover");
 });
 
-test("转人工和模型没配置都不产出可发送回复", () => {
-  const handover = planCustomerTurn({ ...base, customerText: "转人工" });
-  assert.equal(handover.status, "handover");
-  assert.equal(handover.reason, "rule_handover");
-  const missing = planCustomerTurn({ ...base, customerText: "门店位置在哪里" });
-  assert.equal(missing.reason, "model_unconfigured");
-  assert.match(missing.suggestionText ?? "", /没有向顾客发送/);
+test("闲聊不因缺知识转人工；咨询无知识才转人工", () => {
+  const chat = planCustomerTurn({ ...base, customerText: "干嘛呢" });
+  assert.equal(chat.status, "suggestion");
+  assert.equal(chat.reason, "chitchat");
+  assert.equal(planCustomerTurn({ ...base, customerText: "是否免费上门取送？" }).reason, "knowledge_miss");
+  assert.equal(planCustomerTurn({ ...base, customerText: "大概几天可以洗完送回？" }).reason, "knowledge_miss");
+  const withKb = planCustomerTurn({
+    ...base,
+    modelConfigured: true,
+    hasKnowledgeEvidence: true,
+    modelReply: "一般洗护约 3-5 天送回，具体以门店确认为准。",
+    customerText: "大概几天可以洗完送回？",
+  });
+  assert.equal(withKb.status, "suggestion");
+  assert.equal(withKb.reason, "model");
 });
 
-test("问候只给短建议，带金额的模型草稿会被拦住", () => {
+test("日常问候不转人工；明确要人工才转", () => {
   const hello = planCustomerTurn({ ...base, customerText: "你好" });
   assert.equal(hello.status, "suggestion");
-  assert.equal(hello.suggestionText, "在的，请问有什么可以帮您？");
+  assert.equal(hello.reason, "greeting");
+  const human = planCustomerTurn({ ...base, customerText: "转人工" });
+  assert.equal(human.status, "handover");
+  assert.equal(human.reason, "rule_handover");
+});
+
+test("咨询无模型时转人工；闲聊无模型仍短回", () => {
+  const missing = planCustomerTurn({
+    ...base,
+    hasKnowledgeEvidence: true,
+    customerText: "门店位置在哪里",
+  });
+  assert.equal(missing.reason, "model_unconfigured");
+  const chat = planCustomerTurn({ ...base, customerText: "人呢" });
+  assert.equal(chat.status, "suggestion");
+  assert.match(chat.suggestionText ?? "", /在的/);
+});
+
+test("知识命中时允许天数；退款仍拦", () => {
   assert.equal(guardModelReply("大概 5 天，收费 99 元", base).ok, false);
+  assert.equal(guardModelReply("大概 5 天送回", { ...base, hasKnowledgeEvidence: true }).ok, true);
+  assert.equal(guardModelReply("可以给您退款", { ...base, hasKnowledgeEvidence: true }).ok, false);
   assert.equal(planCustomerTurn({ ...base, serviceMode: "human", customerText: "你好" }).status, "skipped");
+});
+
+test("模型自认知识不足时转人工，并对客保留确认话术", () => {
+  const plan = planCustomerTurn({
+    ...base,
+    modelConfigured: true,
+    hasKnowledgeEvidence: true,
+    modelReply: "我需要向人工同事确认后回复您。",
+    customerText: "怎么预约",
+  });
+  assert.equal(plan.status, "handover");
+  assert.equal(plan.reason, "knowledge_insufficient");
+  assert.match(plan.suggestionText, /人工同事确认/);
+  const miss = planCustomerTurn({ ...base, customerText: "服务范围是多少" });
+  assert.equal(miss.status, "handover");
+  assert.equal(miss.reason, "knowledge_miss");
+  assert.match(miss.suggestionText, /人工同事确认/);
+});
+
+test("误判闲聊时，模型确认话仍转人工", () => {
+  const plan = planCustomerTurn({
+    ...base,
+    modelConfigured: true,
+    modelReply: "您好，关于具体的服务范围或网点信息，我需要向人工同事确认后回复您。",
+    customerText: "干嘛呢",
+  });
+  assert.equal(plan.status, "handover");
+  assert.equal(plan.reason, "knowledge_insufficient");
+  assert.match(plan.suggestionText, /服务范围或网点/);
 });
 
 test("对客文案擦掉美团抖音等平台名", () => {

@@ -3,6 +3,13 @@ export { PERMISSIONS, ROLE_CODES, ROLE_PRESETS } from "./permissions";
 export { digitsOnly, maskPhone } from "./phone";
 export type { OrderGrade, OrderLookup, SpokenOrder, YlLaundryOrderRow } from "./order-query";
 export { applyOrderDetail, extractOrderLookup, filterLaundryOrders, gradeLaundryOrders } from "./order-query";
+export type { PlannerOrderSlots, PlannerResult, PlannerRisk } from "./planner";
+export {
+  defaultPlannerSystemPrompt,
+  lookupFromPlannerSlots,
+  mergeOrderLookup,
+  parsePlannerOutput,
+} from "./planner";
 export {
   isPageReplay,
   messageFingerprint,
@@ -24,8 +31,23 @@ export {
 export type { FingerprintInput, HandoverEscalation } from "./message-dedup";
 export type { AiReplyAudience } from "./ai-reply";
 export { aiAutoReplyEligible, normalizeReplyName, replyNameListed } from "./ai-reply";
-export type { TurnPlan } from "./suggest-turn";
-export { guardModelReply, planCustomerTurn, scrubPlatformNames } from "./suggest-turn";
+export type { CustomerIntent, TurnPlan, UtteranceKind } from "./suggest-turn";
+export {
+  asksPriceOrFee,
+  asksSla,
+  classifyCustomerIntent,
+  classifyCustomerUtterance,
+  guardModelReply,
+  planCustomerTurn,
+  scrubPlatformNames,
+} from "./suggest-turn";
+export type { ChatContextMessage, RawChatMessage } from "./chat-context";
+export {
+  CHAT_CONTEXT_MAX_CHARS,
+  CHAT_CONTEXT_MAX_MESSAGES,
+  buildSuggestChatMessages,
+  isParrotingRecentHuman,
+} from "./chat-context";
 export { DEFAULT_HANDOVER_WORDS, handoverPublishErrors, handoverWordsMatch, normalizeHandoverWords } from "./handover-words";
 export { WECOM_COOLDOWN_MS, WORKER_OFFLINE_INCIDENT_MS, shouldOpenWorkerIncident, webhookTail, wecomAccepted, wecomIncidentBody, wecomNoticeBody } from "./notify";
 export { shadowAccuracy, workSecondsInWindow, WORK_PRESENCES } from "./presence";
@@ -67,6 +89,7 @@ export {
   isKuaishouFingerprintUrl,
   listDetectedPlatforms,
   listNeedsAttention,
+  listNeedsAttentionScoped,
   listUnknownTabHosts,
   matchKnownFingerprint,
   planPatrol,

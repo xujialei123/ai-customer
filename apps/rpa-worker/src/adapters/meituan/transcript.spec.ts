@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { customerIdentity, meituanIngressItems, nextMeituanOpen, receivedAtFromMeituan, type VisibleBubble } from "./transcript";
+import { customerIdentity, decideMeituanOpen, meituanIngressItems, nextMeituanOpen, receivedAtFromMeituan, type VisibleBubble } from "./transcript";
 
 const now = new Date("2026-11-27T08:50:00.000Z");
 
@@ -78,6 +78,31 @@ test("白名单外的待回复不点开，冷却没到也不点", () => {
     lastOpenAt: 69_000,
     cooldownMs: 60_000,
   }), null);
+  // 别人撞名不影响点开唯一的白名单未读
+  assert.equal(nextMeituanOpen({
+    rows: [
+      { name: "同名甲", unread: 1, pendingReply: true },
+      { name: "同名甲", unread: 0, pendingReply: false },
+      { name: "AXw710416874", unread: 1, pendingReply: true },
+    ],
+    openCustomer: "",
+    audience: "whitelist",
+    names: ["AXw710416874"],
+    now: 70_000,
+    lastOpenAt: 0,
+    cooldownMs: 60_000,
+  }), "AXw710416874");
+  const skipped = decideMeituanOpen({
+    rows: [{ name: "路人甲", unread: 2, pendingReply: true }],
+    openCustomer: "",
+    audience: "whitelist",
+    names: ["AXw710416874"],
+    now: 70_000,
+    lastOpenAt: 0,
+    cooldownMs: 60_000,
+  });
+  assert.equal(skipped.open, null);
+  assert.match(skipped.reason, /白名单/);
 });
 
 function bubble(messageId: string, side: "left" | "right", timeText: string, text: string): VisibleBubble {

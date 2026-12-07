@@ -74,6 +74,22 @@ export function pickOpenPage(pages: OpenPage[], platform: ActivePlatformCode): O
   return ranked.find((entry) => entry.kind.page === "ready")?.item ?? ranked[0]?.item ?? null;
 }
 
+/**
+ * 看浏览器当前前台是哪个客服 tab。用 visibilityState，比边端记忆的 foreground 更准。
+ * 两个都不 visible 时返回 none（例如焦点在别的标签）。
+ */
+export async function detectCurrentTab(pages: OpenPage[]): Promise<"meituan" | "douyin" | "none"> {
+  for (const platform of ["meituan", "douyin"] as const) {
+    const opened = pickOpenPage(pages, platform);
+    if (!opened) continue;
+    const visible = await opened.page
+      .evaluate(() => document.visibilityState === "visible")
+      .catch(() => false);
+    if (visible) return platform;
+  }
+  return "none";
+}
+
 /** 收成只含地址和标题的列表，判定函数不依赖 Playwright 对象。 */
 export function targetsOf(pages: OpenPage[]): PageTarget[] {
   return pages.map((item) => ({ url: item.url, title: item.title }));

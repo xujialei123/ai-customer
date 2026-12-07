@@ -190,6 +190,7 @@ export class RpaService {
         id: account.id,
         platform_code: account.platform.code,
         name: account.name,
+        automation_status: account.automationStatus,
       })),
       reply_audience: audience,
       reply_names: audience === "whitelist" ? policy?.entries.map((entry) => entry.name) ?? [] : [],

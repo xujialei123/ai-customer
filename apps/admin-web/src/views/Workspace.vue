@@ -1,5 +1,5 @@
 <template>
-  <div class="workspace">
+  <div class="workspace" :class="{ 'show-thread': mobilePane === 'thread' }">
     <aside class="queue">
       <div class="presence-bar">
         <span>状态</span>
@@ -9,14 +9,14 @@
           <el-radio-button value="offline">离线</el-radio-button>
         </el-radio-group>
       </div>
-      <el-radio-group v-model="scope" size="small" @change="loadQueue">
+      <el-radio-group v-model="scope" class="scope-group" size="small" @change="loadQueue">
         <el-radio-button value="pending">待接管</el-radio-button>
         <el-radio-button value="mine">我的</el-radio-button>
         <el-radio-button value="ai">AI 接待</el-radio-button>
         <el-radio-button value="open">进行中</el-radio-button>
       </el-radio-group>
       <p v-if="queue.length === 0" class="empty">当前没有这类会话</p>
-      <button v-for="item in queue" :key="item.id" class="item" :class="{ active: item.id === selectedId }" @click="select(item.id)">
+      <button v-for="item in queue" :key="item.id" class="item" :class="{ active: item.id === selectedId }" @click="openConversation(item.id)">
         <strong>{{ item.customer_name }}</strong>
         <span>{{ platformName(item.platform_code) }} · {{ modeName(item.service_mode) }}</span>
         <span v-if="item.identity_status !== 'confirmed'">身份未确认</span>
@@ -24,9 +24,16 @@
       </button>
     </aside>
     <section class="thread">
-      <p v-if="!selectedId" class="empty">选择左侧会话</p>
+      <div class="thread-head mobile-only">
+        <el-button text type="primary" @click="backToQueue">← 队列</el-button>
+        <div class="thread-head-meta" v-if="detail">
+          <strong>{{ detail.customer_name }}</strong>
+          <span>{{ platformName(detail.platform_code) }} · {{ modeName(detail.service_mode) }}</span>
+        </div>
+      </div>
+      <p v-if="!selectedId" class="empty desktop-only">选择左侧会话</p>
       <template v-else>
-        <div class="messages">
+        <div ref="messagesEl" class="messages">
           <p v-if="messages.length === 0" class="empty">没有记录</p>
           <div v-for="item in messages" :key="item.id" class="bubble" :class="item.direction">
             <span class="who">
@@ -37,28 +44,50 @@
             <span v-if="item.direction === 'out'" class="status">{{ deliveryName(item.delivery_status) }}</span>
           </div>
         </div>
-        <p v-if="detail?.service_mode === 'ai' && detail?.suggestion?.suggestion_text" class="suggestion">
-          {{ detail.suggestion.status === "handover" ? "需人工确认" : "建议" }}：{{ detail.suggestion.suggestion_text }}
-          这句只在工作台显示，不会发到美团或抖音。
-          <span v-if="detail.suggestion.would_auto_send">若以后打开自动发送，这句会被准备发出，现在不会。</span>
-          <span v-else>这条不会进入自动发送。</span>
-          <span v-if="detail.suggestion.adopted === true">已记为会采用。</span>
-          <span v-else-if="detail.suggestion.adopted === false">已记为不采用。</span>
-          <span v-if="detail.suggestion.price_flagged">已标记报价有误。</span>
-        </p>
-        <div v-if="detail?.service_mode === 'ai' && detail?.suggestion && canReply" class="suggestion-actions">
-          <el-button size="small" @click="reviewSuggestion(true, false)">会采用</el-button>
-          <el-button size="small" @click="reviewSuggestion(false, false)">不采用</el-button>
-          <el-button size="small" @click="reviewSuggestion(false, true)">报价有误</el-button>
-        </div>
-        <p v-if="detail?.send_block" class="block-reason">{{ detail.send_block }}。平台页面不会自动点发送。</p>
-        <div v-else-if="detail" class="composer">
-          <el-input v-model="draft" type="textarea" :rows="3" placeholder="回复客户。边端会在原平台点发送，回读确认前显示为待发送。" />
-          <el-button type="primary" :disabled="!canReply" @click="send">发送</el-button>
+        <div class="thread-footer">
+          <div class="thread-tools">
+            <p v-if="detail?.service_mode === 'ai' && detail?.suggestion?.suggestion_text" class="suggestion">
+              {{ detail.suggestion.status === "handover" ? "需人工确认" : "建议" }}：{{ detail.suggestion.suggestion_text }}
+              这句只在工作台显示，不会发到美团或抖音。
+              <span v-if="detail.suggestion.would_auto_send">若以后打开自动发送，这句会被准备发出，现在不会。</span>
+              <span v-else>这条不会进入自动发送。</span>
+              <span v-if="detail.suggestion.adopted === true">已记为会采用。</span>
+              <span v-else-if="detail.suggestion.adopted === false">已记为不采用。</span>
+              <span v-if="detail.suggestion.price_flagged">已标记报价有误。</span>
+            </p>
+            <div v-if="detail?.service_mode === 'ai' && detail?.suggestion && canReply" class="suggestion-actions">
+              <el-button size="small" @click="reviewSuggestion(true, false)">会采用</el-button>
+              <el-button size="small" @click="reviewSuggestion(false, false)">不采用</el-button>
+              <el-button size="small" @click="reviewSuggestion(false, true)">报价有误</el-button>
+            </div>
+            <p v-if="escalationText" class="block-reason">{{ escalationText }}</p>
+            <p v-if="detail?.identity_status !== 'confirmed'" class="block-reason mobile-only">身份未确认，不能自动查单或自动回复。</p>
+            <div class="actions mobile-actions">
+              <el-button v-if="canClaim" type="primary" @click="claim">接管</el-button>
+              <el-button v-if="detail?.lifecycle === 'open' && canClose" @click="close('resolved')">已解决</el-button>
+              <el-button v-if="detail?.lifecycle === 'open' && canClose" @click="close('unresolved')">未解决</el-button>
+              <el-button v-if="canHandBack" text type="primary" @click="moreOpen = !moreOpen">{{ moreOpen ? "收起" : "更多" }}</el-button>
+            </div>
+            <div v-if="canHandBack && moreOpen" class="handback mobile-only">
+              <el-input v-model="returnNote" placeholder="交还原因。投诉、退款、赔偿、损坏、丢失要填写" />
+              <div class="handback-row">
+                <el-button @click="handBack">交还 AI</el-button>
+                <el-select v-model="targetUserId" placeholder="转交给" class="transfer-select">
+                  <el-option v-for="user in agents" :key="user.id" :label="user.name" :value="user.id" />
+                </el-select>
+                <el-button :disabled="!targetUserId" @click="transfer">转交</el-button>
+              </div>
+            </div>
+          </div>
+          <p v-if="detail?.send_block" class="block-reason composer-block">{{ detail.send_block }}。平台页面不会自动点发送。</p>
+          <div v-else-if="detail" class="composer">
+            <el-input v-model="draft" type="textarea" :rows="2" placeholder="回复客户。边端会在原平台点发送。" />
+            <el-button type="primary" :disabled="!canReply" class="send-btn" @click="send">发送</el-button>
+          </div>
         </div>
       </template>
     </section>
-    <aside class="side">
+    <aside class="side desktop-only">
       <template v-if="detail">
         <h3>{{ detail.customer_name }}</h3>
         <p>{{ platformName(detail.platform_code) }} · {{ modeName(detail.service_mode) }}</p>
@@ -91,7 +120,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { connectWorkspaceSocket } from "../realtime";
 import { ElMessage } from "element-plus";
@@ -128,8 +157,12 @@ const scope = ref("pending");
 const presence = ref<"online" | "busy" | "offline">("offline");
 const queue = ref<QueueItem[]>([]);
 const selectedId = ref("");
+/** 小屏：队列 / 会话 二选一全屏，避免三栏挤在一起看不全。 */
+const mobilePane = ref<"queue" | "thread">("queue");
 const detail = ref<Detail | null>(null);
 const messages = ref<ChatMessage[]>([]);
+/** 消息列表容器。打开会话、接管、发送后滚到最新。 */
+const messagesEl = ref<HTMLElement | null>(null);
 const draft = ref("");
 const orderNo = ref("");
 const orderMessage = ref("");
@@ -147,6 +180,8 @@ const escalationText = computed(() => {
 const agents = ref<{ id: string; name: string }[]>([]);
 const targetUserId = ref("");
 const returnNote = ref("");
+/** 小屏交还/转交默认收起，避免把发送框顶出可视区。 */
+const moreOpen = ref(false);
 
 const realtime = connectWorkspaceSocket({
   onMessage(body) {
@@ -175,6 +210,17 @@ async function reviewSuggestion(adopted: boolean, priceError: boolean): Promise<
   });
   await select(selectedId.value);
 }
+async function openConversation(id: string): Promise<void> {
+  moreOpen.value = false;
+  mobilePane.value = "thread";
+  await select(id);
+}
+
+function backToQueue(): void {
+  mobilePane.value = "queue";
+  moreOpen.value = false;
+}
+
 async function select(id: string): Promise<void> {
   selectedId.value = id;
   realtime.subscribe(id);
@@ -189,15 +235,29 @@ async function select(id: string): Promise<void> {
   if (selectedId.value !== id) return;
   detail.value = nextDetail;
   messages.value = nextMessages.items;
+  await scrollMessagesToBottom();
   if (nextDetail.service_mode === "ai") {
     await api(`/api/v1/conversations/${id}/suggestions`, { method: "POST" }).catch(() => null);
     if (selectedId.value !== id) return;
     detail.value = await api<Detail>(`/api/v1/conversations/${id}`);
+    // 建议区高度变化后，再贴一次底，避免最新气泡被挡住。
+    await scrollMessagesToBottom();
   }
   if (agents.value.length === 0 && session.permissions.includes("user.read")) {
     const listed = await api<{ items: { id: string; name: string; status: string }[] }>("/api/v1/users?status=active");
     agents.value = listed.items.filter((user) => user.id !== session.me?.id && user.status === "active");
   }
+}
+
+/** 消息列表滚到最新一条。接管、打开会话、发送后都会用。 */
+async function scrollMessagesToBottom(): Promise<void> {
+  await nextTick();
+  const el = messagesEl.value;
+  if (!el) return;
+  el.scrollTop = el.scrollHeight;
+  requestAnimationFrame(() => {
+    if (messagesEl.value) messagesEl.value.scrollTop = messagesEl.value.scrollHeight;
+  });
 }
 
 /** 客服自己切状态。工时只信状态日志，断线不会在这里自动改。 */
@@ -230,6 +290,7 @@ async function claim(): Promise<void> {
   if (!selectedId.value) return;
   try {
     await api(`/api/v1/conversations/${selectedId.value}/claim`, { method: "POST" });
+    moreOpen.value = false;
     await select(selectedId.value);
     await loadQueue();
   } catch (error) {
@@ -269,10 +330,27 @@ async function transfer(): Promise<void> {
   }
 }
 
+/**
+ * 幂等键。HTTP / 企微 WebView 不是安全上下文，crypto.randomUUID 常不存在。
+ */
+function newIdempotencyKey(): string {
+  const c = globalThis.crypto as Crypto | undefined;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  if (c && typeof c.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    c.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 /** 发出人工回复。每次用新的幂等键，状态停在待发送，平台上还没点发送。 */
 async function send(): Promise<void> {
   if (!selectedId.value || !draft.value.trim()) return;
-  const key = crypto.randomUUID();
+  const key = newIdempotencyKey();
   try {
     await api(`/api/v1/conversations/${selectedId.value}/messages`, {
       method: "POST",
@@ -380,6 +458,8 @@ async function openFromQuery(): Promise<void> {
   const id = typeof route.query.conversation === "string" ? route.query.conversation.trim() : "";
   if (!id) return;
   try {
+    moreOpen.value = false;
+    mobilePane.value = "thread";
     await select(id);
     if (detail.value?.service_mode === "pending_human") {
       scope.value = "pending";
@@ -421,6 +501,13 @@ onUnmounted(() => realtime.close());
   margin-bottom: 12px;
   font-size: 13px;
   color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+.scope-group {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  margin-bottom: 8px;
 }
 .queue,
 .side,
@@ -443,6 +530,28 @@ onUnmounted(() => realtime.close());
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+.thread-head {
+  display: none;
+}
+.thread-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-surface);
+}
+.thread-tools {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  max-height: 36%;
+}
+.composer-block {
+  margin: 8px 0 0;
+}
+.mobile-only {
+  display: none;
 }
 .item {
   display: flex;
@@ -469,6 +578,14 @@ onUnmounted(() => realtime.close());
   background: #f8fafc;
   border: 1px solid var(--border);
   border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 .messages {
   flex: 1;
@@ -476,10 +593,16 @@ onUnmounted(() => realtime.close());
   overflow: auto;
   scrollbar-width: thin;
   padding-right: 4px;
+  -webkit-overflow-scrolling: touch;
 }
 .bubble {
   margin: 8px 0;
   max-width: 80%;
+}
+.bubble p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .bubble.out {
   margin-left: auto;
@@ -506,5 +629,99 @@ onUnmounted(() => realtime.close());
   flex-wrap: wrap;
   gap: 8px;
   margin: 12px 0;
+}
+.mobile-actions {
+  display: none;
+}
+.handback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.handback-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.transfer-select {
+  min-width: 140px;
+  flex: 1;
+}
+
+@media (max-width: 900px) {
+  .workspace {
+    grid-template-columns: 1fr;
+    position: relative;
+  }
+  .desktop-only {
+    display: none !important;
+  }
+  .mobile-only {
+    display: block;
+  }
+  .handback.mobile-only {
+    display: flex;
+  }
+  .mobile-actions {
+    display: flex;
+    margin: 8px 0;
+  }
+  .queue,
+  .thread {
+    grid-column: 1;
+    grid-row: 1;
+    height: 100%;
+    padding: 12px;
+  }
+  .queue {
+    display: flex;
+    flex-direction: column;
+  }
+  .thread {
+    display: none;
+  }
+  .workspace.show-thread .queue {
+    display: none;
+  }
+  .workspace.show-thread .thread {
+    display: flex;
+  }
+  .thread-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 8px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .thread-head-meta {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .thread-head-meta strong {
+    color: var(--text-primary);
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bubble {
+    max-width: 92%;
+  }
+  .composer {
+    flex-shrink: 0;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .send-btn {
+    width: 100%;
+    min-height: 40px;
+  }
+  .scope-group :deep(.el-radio-button__inner) {
+    padding: 8px 10px;
+  }
 }
 </style>

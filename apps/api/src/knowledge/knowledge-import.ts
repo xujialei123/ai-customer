@@ -1,8 +1,10 @@
 /**
  * 把知识表格拆成草稿和失败行。
- * 类别不在固定名单里就整行失败，避免价格表被记成别的类。
+ * 类别可选：空则「未分类」。名单外仍拒绝，避免乱填。
+ * 主路径是上传整篇文档；CSV 给批量迁移用。
  */
 export const KNOWLEDGE_CATEGORIES = [
+  "未分类",
   "服务范围",
   "价格",
   "时效",
@@ -13,6 +15,8 @@ export const KNOWLEDGE_CATEGORIES = [
   "投诉升级",
   "话术",
 ] as const;
+
+export const DEFAULT_KNOWLEDGE_CATEGORY = "未分类" as const;
 
 export interface KnowledgeImportError {
   row: number;
@@ -36,7 +40,7 @@ const headers: Record<string, "title" | "category" | "body"> = {
   body: "body",
 };
 
-/** 缺标题、缺正文、类别不认识的行都留下。空行不算失败。 */
+/** 缺标题、缺正文、类别不认识的行都留下。空行不算失败。类别列可省略。 */
 export function parseKnowledgeCsv(csv: string): { rows: KnowledgeImportDraft[]; errors: KnowledgeImportError[] } {
   const lines = csv.replace(/^\uFEFF/, "").split(/\r?\n/).filter((line) => line.trim());
   if (lines.length === 0) return { rows: [], errors: [{ row: 1, title: "", message: "表格是空的" }] };
@@ -46,8 +50,8 @@ export function parseKnowledgeCsv(csv: string): { rows: KnowledgeImportDraft[]; 
     return { rows: [], errors: [{ row: 1, title: "", message: `表头有不认识的列：${unknown.join("、")}` }] };
   }
   const columns = headerCells.map((cell) => headers[cell.trim()]);
-  if (!columns.includes("title") || !columns.includes("category") || !columns.includes("body")) {
-    return { rows: [], errors: [{ row: 1, title: "", message: "表头需要标题、类别、正文" }] };
+  if (!columns.includes("title") || !columns.includes("body")) {
+    return { rows: [], errors: [{ row: 1, title: "", message: "表头需要标题、正文（类别可省略）" }] };
   }
   const rows: KnowledgeImportDraft[] = [];
   const errors: KnowledgeImportError[] = [];
@@ -59,7 +63,7 @@ export function parseKnowledgeCsv(csv: string): { rows: KnowledgeImportDraft[]; 
       return at >= 0 ? (cells[at] ?? "").trim() : "";
     };
     const title = value("title");
-    const category = value("category");
+    const rawCategory = value("category");
     const body = value("body");
     if (!title || !body) {
       errors.push({ row, title, message: "标题和正文都要填" });
@@ -69,11 +73,12 @@ export function parseKnowledgeCsv(csv: string): { rows: KnowledgeImportDraft[]; 
       errors.push({ row, title, message: "标题或正文超长" });
       return;
     }
-    if (!KNOWLEDGE_CATEGORIES.includes(category as KnowledgeImportDraft["category"])) {
+    const category = (rawCategory || DEFAULT_KNOWLEDGE_CATEGORY) as KnowledgeImportDraft["category"];
+    if (!KNOWLEDGE_CATEGORIES.includes(category)) {
       errors.push({ row, title, message: "类别不在名单里" });
       return;
     }
-    rows.push({ row, title, category: category as KnowledgeImportDraft["category"], body });
+    rows.push({ row, title, category, body });
   });
   if (rows.length + errors.length > 200) {
     return { rows: [], errors: [{ row: 1, title: "", message: "一次最多 200 篇" }] };
@@ -84,23 +89,25 @@ export function parseKnowledgeCsv(csv: string): { rows: KnowledgeImportDraft[]; 
 function splitCsvLine(line: string): string[] {
   const cells: string[] = [];
   let current = "";
-  let quoted = false;
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-    if (char === "\"") {
-      if (quoted && line[index + 1] === "\"") {
-        current += "\"";
-        index += 1;
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
       } else {
-        quoted = !quoted;
+        inQuotes = !inQuotes;
       }
-    } else if (char === "," && !quoted) {
-      cells.push(current.trim());
-      current = "";
-    } else {
-      current += char;
+      continue;
     }
+    if (ch === "," && !inQuotes) {
+      cells.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
   }
-  cells.push(current.trim());
+  cells.push(current);
   return cells;
 }

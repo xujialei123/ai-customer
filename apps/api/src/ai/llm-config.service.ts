@@ -266,8 +266,25 @@ export class LlmConfigService {
     return result;
   }
 
-  /** 运行时解析：库内默认模型优先，否则回退环境变量。 */
-  async resolve(brandId: string, purpose: "generator" | "embedding"): Promise<ResolvedLlmEndpoint> {
+  /**
+   * 运行时解析：库内默认模型优先，否则回退环境变量。
+   * planner 若未单独配置，回退到 generator（含 env），避免没配规划模型就不能查单。
+   */
+  async resolve(brandId: string, purpose: "generator" | "embedding" | "planner"): Promise<ResolvedLlmEndpoint> {
+    const fromDb = await this.resolveFromDatabase(brandId, purpose);
+    if (fromDb) return fromDb;
+    if (purpose === "planner") {
+      const generatorDb = await this.resolveFromDatabase(brandId, "generator");
+      if (generatorDb) return generatorDb;
+      return this.envFallback("generator");
+    }
+    return this.envFallback(purpose);
+  }
+
+  private async resolveFromDatabase(
+    brandId: string,
+    purpose: "generator" | "embedding" | "planner",
+  ): Promise<ResolvedLlmEndpoint | null> {
     const row = await this.prisma.llmModel.findFirst({
       where: {
         brandId,
@@ -278,29 +295,27 @@ export class LlmConfigService {
       },
       include: { provider: true },
     });
-    if (row?.provider) {
-      let apiKey: string | null = null;
-      if (row.provider.apiKeyCiphertext && this.env.appMasterKey) {
-        try {
-          apiKey = openSecret(row.provider.apiKeyCiphertext, this.env.appMasterKey);
-        } catch {
-          apiKey = null;
-        }
+    if (!row?.provider) return null;
+    let apiKey: string | null = null;
+    if (row.provider.apiKeyCiphertext && this.env.appMasterKey) {
+      try {
+        apiKey = openSecret(row.provider.apiKeyCiphertext, this.env.appMasterKey);
+      } catch {
+        apiKey = null;
       }
-      return {
-        configured: Boolean(apiKey && row.provider.baseUrl && row.modelName),
-        source: "database",
-        baseUrl: row.provider.baseUrl,
-        model: row.modelName,
-        apiKey,
-        apiKeyMasked: maskSecret(apiKey),
-        timeoutMs: row.timeoutMs,
-        dimensions: row.dimensions ?? this.env.embeddingDimensions,
-        modelId: row.id,
-        providerId: row.providerId,
-      };
     }
-    return this.envFallback(purpose);
+    return {
+      configured: Boolean(apiKey && row.provider.baseUrl && row.modelName),
+      source: "database",
+      baseUrl: row.provider.baseUrl,
+      model: row.modelName,
+      apiKey,
+      apiKeyMasked: maskSecret(apiKey),
+      timeoutMs: row.timeoutMs,
+      dimensions: row.dimensions ?? this.env.embeddingDimensions,
+      modelId: row.id,
+      providerId: row.providerId,
+    };
   }
 
   async status(actor: AuthUser) {

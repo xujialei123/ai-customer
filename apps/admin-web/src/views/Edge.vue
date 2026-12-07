@@ -13,7 +13,8 @@
         <li>运维先把仓库放到客服机（如 <code>D:\aicustomer</code>），装好 Node 22，执行过一次 <code>pnpm install</code>。</li>
         <li>在本页对「本机边端」点 <strong>签发令牌</strong>，复制注册令牌（只显示一次）。</li>
         <li>客服机打开文件夹 <code>edge-kit</code>：第一次双击 <strong>首次配置.bat</strong>，填云端地址（如本站）和令牌。</li>
-        <li>以后每天双击 <strong>启动边端.bat</strong>；Chrome 里保持经营宝/来客已登录。</li>
+        <li>以后每天双击 <strong>启动边端.bat</strong>；卡住或改完配置可双击 <strong>重启边端.bat</strong>。</li>
+        <li>Chrome 里保持经营宝/来客已登录。</li>
       </ol>
       <p class="hint">
         边端必须在能打开平台客服页的那台 Windows 上跑，不能在纯网页里远程启动。

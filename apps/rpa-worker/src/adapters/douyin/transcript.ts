@@ -77,7 +77,7 @@ export function douyinIngressItems(input: {
     .map((entry) => entry.item);
 }
 
-/** 当前屏有同名时不点开。冷却没到、不是白名单、没有未读，也不点。 */
+/** 同名只跳过撞名目标；冷却没到、不是白名单、没有未读，也不点。 */
 export function nextDouyinOpen(input: {
   rows: { name: string; unread: number; pendingReply: boolean }[];
   openCustomer: string;
@@ -88,16 +88,16 @@ export function nextDouyinOpen(input: {
   cooldownMs: number;
 }): string | null {
   if (input.now - input.lastOpenAt < input.cooldownMs) return null;
-  const seen = new Set<string>();
+  const counts = new Map<string, number>();
   for (const row of input.rows) {
     const name = row.name.trim();
     if (!name || isDouyinListNoise(name)) continue;
-    if (seen.has(name)) return null;
-    seen.add(name);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
   }
   const target = input.rows.find((row) => {
     const name = row.name.trim();
     if (!name || isDouyinListNoise(name) || name === input.openCustomer) return false;
+    if ((counts.get(name) ?? 0) > 1) return false;
     if (row.unread <= 0 && !row.pendingReply) return false;
     if (input.audience === "whitelist" && !replyNameListed(input.names, name)) return false;
     return true;

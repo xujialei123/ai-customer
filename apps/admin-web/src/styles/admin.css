@@ -125,3 +125,19 @@ textarea {
   color: var(--text-secondary);
   font-size: 13px;
 }
+
+@media (max-width: 900px) {
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .page-card {
+    padding: var(--space-4);
+    overflow-x: auto;
+  }
+
+  .page-head h2 {
+    font-size: 18px;
+  }
+}

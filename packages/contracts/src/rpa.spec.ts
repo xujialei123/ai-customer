@@ -7,6 +7,7 @@ import {
   classifyTarget,
   listDetectedPlatforms,
   listNeedsAttention,
+  listNeedsAttentionScoped,
   listUnknownTabHosts,
   matchKnownFingerprint,
   planPatrol,
@@ -28,9 +29,10 @@ test("经营宝新旧地址都能认出，登录页不算可发送", () => {
   assert.equal(planPatrol({ meituan: "login_required", douyin: "login_required", meituanBusy: false }).reason, "美团经营宝和抖音来客都需要登录");
 });
 
-test("美团还有未读时不把这一轮交给抖音", () => {
+test("美团还有未读时不把这一轮交给抖音；当前 tab 有未读则先清完再切", () => {
   const busy = planPatrol({ meituan: "ready", douyin: "ready", meituanBusy: true });
   assert.equal(busy.focus, "meituan");
+  assert.equal(busy.reason, "美团还有未读，本轮切到美团");
   const idle = planPatrol({ meituan: "ready", douyin: "ready", meituanBusy: false, now: 1_000 });
   assert.equal(idle.focus, "douyin");
   const cooling = planPatrol({
@@ -58,8 +60,54 @@ test("美团还有未读时不把这一轮交给抖音", () => {
     meituanListReady: false,
   });
   assert.equal(unread.focus, "meituan");
+  // 当前在抖音且抖音仍有未读：即使美团也有未读，本轮不切走。
+  const stayDouyin = planPatrol({
+    meituan: "ready",
+    douyin: "ready",
+    meituanBusy: true,
+    douyinBusy: true,
+    currentTab: "douyin",
+  });
+  assert.equal(stayDouyin.focus, "douyin");
+  assert.equal(stayDouyin.reason, "当前是抖音且还有未读，本轮不切走");
+  // 当前在美团且美团仍有未读：不切到抖音。
+  const stayMeituan = planPatrol({
+    meituan: "ready",
+    douyin: "ready",
+    meituanBusy: true,
+    douyinBusy: true,
+    currentTab: "meituan",
+  });
+  assert.equal(stayMeituan.focus, "meituan");
+  assert.equal(stayMeituan.reason, "当前是美团且还有未读，本轮不切走");
+  // 当前抖音已空闲、美团有未读：可以切回美团。
+  const leaveDouyin = planPatrol({
+    meituan: "ready",
+    douyin: "ready",
+    meituanBusy: true,
+    douyinBusy: false,
+    currentTab: "douyin",
+  });
+  assert.equal(leaveDouyin.focus, "meituan");
   assert.equal(listNeedsAttention([{ name: "甲", unread: 0, pendingReply: true }]), true);
   assert.equal(listNeedsAttention([{ name: "乙", unread: 0, pendingReply: false }]), false);
+  assert.equal(
+    listNeedsAttentionScoped(
+      [
+        { name: "路人", unread: 2, pendingReply: true },
+        { name: "AXw710416874", unread: 0, pendingReply: false },
+      ],
+      { audience: "whitelist", names: ["AXw710416874"] },
+    ),
+    false,
+  );
+  assert.equal(
+    listNeedsAttentionScoped(
+      [{ name: "AXw710416874", unread: 1, pendingReply: true }],
+      { audience: "whitelist", names: ["AXw710416874"] },
+    ),
+    true,
+  );
 });
 
 test("占坑 20 秒内不能再发送，看不到气泡不能记成成功", () => {

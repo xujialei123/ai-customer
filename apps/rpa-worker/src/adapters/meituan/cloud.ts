@@ -47,7 +47,7 @@ export interface CloudView {
   probe: ProbeDirective | null;
   recordedPacks: RecordedPackView[];
   /** 心跳返回的全部平台账号，用于录制平台租约。 */
-  accounts: { id: string; platform_code: string; name: string }[];
+  accounts: { id: string; platform_code: string; name: string; automation_status?: string }[];
 }
 
 export interface SendTask {
@@ -61,7 +61,7 @@ export interface SendTask {
 
 interface HeartbeatResponse {
   leases?: { account_id: string; outcome: string }[];
-  accounts?: { id: string; platform_code: string; name?: string }[];
+  accounts?: { id: string; platform_code: string; name?: string; automation_status?: string }[];
   reply_audience?: AiReplyAudience;
   reply_names?: string[];
   auto_send?: boolean;
@@ -115,15 +115,24 @@ export async function pullCloud(input: {
     id: account.id,
     platform_code: account.platform_code,
     name: account.name ?? account.platform_code,
+    automation_status: account.automation_status,
   }));
-  const meituanAccountId = accounts.find((account) => account.platform_code === "meituan")?.id ?? "";
-  const douyinAccountId = accounts.find((account) => account.platform_code === "douyin")?.id ?? "";
+  /** 同平台多个账号时优先 active，避免租到暂停号后发送任务永远拉不到。 */
+  const pickAccountId = (platformCode: string): string => {
+    const matched = accounts.filter((account) => account.platform_code === platformCode);
+    return matched.find((account) => account.automation_status === "active")?.id
+      ?? matched[0]?.id
+      ?? "";
+  };
+  const meituanAccountId = pickAccountId("meituan");
+  const douyinAccountId = pickAccountId("douyin");
   const held = (accountId: string) =>
     (data.leases ?? []).some((lease) => lease.account_id === accountId && lease.outcome === "held");
   const recordedPacks: RecordedPackView[] = (data.recorded_packs ?? [])
     .filter((pack) => pack.document?.slots && pack.platform_code)
     .map((pack) => {
-      const account = accounts.find((item) => item.platform_code === pack.platform_code);
+      const accountId = pickAccountId(pack.platform_code);
+      const account = accounts.find((item) => item.id === accountId);
       return {
         pack_id: pack.pack_id,
         platform_code: pack.platform_code,
@@ -131,7 +140,7 @@ export async function pullCloud(input: {
         version_no: pack.version_no,
         url_patterns: pack.url_patterns ?? pack.document?.url_patterns ?? [],
         document: pack.document!,
-        account_id: account?.id ?? "",
+        account_id: accountId,
         lease_held: account ? held(account.id) : false,
       };
     });

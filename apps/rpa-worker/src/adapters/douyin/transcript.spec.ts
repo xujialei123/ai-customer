@@ -73,4 +73,17 @@ test("同一屏同名不点开，名单外的未读也不点", () => {
     lastOpenAt: 0,
     cooldownMs: 60_000,
   }), null);
+  assert.equal(nextDouyinOpen({
+    rows: [
+      { name: "撞名", unread: 1, pendingReply: true },
+      { name: "撞名", unread: 0, pendingReply: false },
+      { name: "徐😏😏", unread: 1, pendingReply: true },
+    ],
+    openCustomer: "",
+    audience: "whitelist",
+    names: ["徐😏😏"],
+    now: 120_000,
+    lastOpenAt: 0,
+    cooldownMs: 60_000,
+  }), "徐😏😏");
 });

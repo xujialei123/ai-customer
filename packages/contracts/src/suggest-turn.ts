@@ -1,6 +1,8 @@
 /**
- * 一轮建议。这一阶段不创建出站，也不调用模型。
- * 价格和洗护时效没有结构化依据时转人工。问候可以用固定短句，仍然只是建议。
+ * 一轮建议。先判断闲聊还是咨询：
+ * - 闲聊 / 问候：不转人工，短回即可
+ * - 咨询：先知识库；没命中或模型自认不够 → 转人工
+ * - 明确要人工 / 发布转人工词 / 退款改单红线 → 转人工
  */
 import { DEFAULT_HANDOVER_WORDS, handoverWordsMatch } from "./handover-words";
 
@@ -9,9 +11,57 @@ export type TurnPlan =
   | { status: "handover"; reason: string; suggestionText: string }
   | { status: "suggestion"; reason: string; suggestionText: string };
 
+export type CustomerIntent = "chitchat" | "consultation" | "handover";
+/** @deprecated 同 CustomerIntent，兼容旧导出名 */
+export type UtteranceKind = CustomerIntent;
+
 const PRICE_ASK = /多少钱|价格|怎么收费|费用|几元|免费|收费/;
-const SLA_ASK = /几天|多久|什么时候|洗护周期|时效|能好|洗完/;
-const GREETING = /^(在吗|你好|您好|在的|嗨)[？?！!\s]*$/;
+const SLA_ASK = /几天|多久|什么时候|洗护周期|时效|能好|洗完|送回/;
+const SERVICE_ASK =
+  /上门|取送|取件|预约|下单|怎么洗|能不能洗|可否洗|会不会|污渍|褪色|缩水|熨烫|干洗|水洗|团购|优惠券|核销|门店|地址|网点|服务范围|覆盖|营业|几点|订单|进度|物流|快递|投诉|售后|破损|丢失/;
+const GREETING = /^(在吗|你好|您好|在的|嗨|哈喽|嗨喽|hello|hi)[？?！!\s]*$/i;
+/** 短闲聊：催促、语气词、跟骂、应答，不当咨询。 */
+const CHITCHAT =
+  /^(干嘛呢|干啥呢|干嘛|做什么|在干嘛|人呢|呢|啊|哦|噢|嗯+|额+|呃+|哈哈+|呵呵+|嘿+|诶|唉|无语了?|服了|好吧|好的|好|行|嗯嗯|哦哦|知道了|收到|谢谢|谢谢你|拜拜|再见|？+|\?+|。+|！+|!+)$/i;
+const EXPLICIT_HUMAN = /转人工|人工客服|找人工|真人|不要机器人|别用自动回复/;
+const MODEL_CANT = /我需要向人工同事确认后回复您|向人工同事确认|无法从(?:已发布)?知识/;
+const CUSTOMER_CONFIRM =
+  "您好，这个问题我需要向人工同事确认后回复您。";
+
+export function asksPriceOrFee(text: string): boolean {
+  return PRICE_ASK.test(text.trim());
+}
+
+export function asksSla(text: string): boolean {
+  return SLA_ASK.test(text.trim());
+}
+
+/** 顾客这句话算闲聊、咨询，还是明确要人工。 */
+export function classifyCustomerIntent(
+  text: string,
+  handoverWords: string[] = DEFAULT_HANDOVER_WORDS,
+): CustomerIntent {
+  const trimmed = text.trim();
+  if (!trimmed) return "chitchat";
+  if (handoverWordsMatch(trimmed, handoverWords) || EXPLICIT_HUMAN.test(trimmed)) return "handover";
+  if (GREETING.test(trimmed) || CHITCHAT.test(trimmed)) return "chitchat";
+  // 很短且不含业务词：多半是语气/跟聊，不当咨询硬转人工。
+  if ([...trimmed].length <= 6 && !PRICE_ASK.test(trimmed) && !SLA_ASK.test(trimmed) && !SERVICE_ASK.test(trimmed)) {
+    return "chitchat";
+  }
+  if (PRICE_ASK.test(trimmed) || SLA_ASK.test(trimmed) || SERVICE_ASK.test(trimmed)) return "consultation";
+  // 其余较长句子默认当咨询，走知识库；知识没有再转人工。
+  if ([...trimmed].length >= 8) return "consultation";
+  return "chitchat";
+}
+
+/** 同 classifyCustomerIntent（文档/旧代码用此名）。 */
+export function classifyCustomerUtterance(
+  text: string,
+  handoverWords: string[] = DEFAULT_HANDOVER_WORDS,
+): CustomerIntent {
+  return classifyCustomerIntent(text, handoverWords);
+}
 
 /** 根据已经入库的顾客原文决定建议或转人工。modelReply 只有配置了模型才会传入。 */
 export function planCustomerTurn(input: {
@@ -19,8 +69,10 @@ export function planCustomerTurn(input: {
   customerText: string;
   modelConfigured: boolean;
   modelReply?: string | null;
-  hasStructuredPrice: boolean;
-  hasStructuredSla: boolean;
+  /** 本轮知识检索是否命中已发布片段。咨询类优先靠这个，不强制查结构化价表。 */
+  hasKnowledgeEvidence?: boolean;
+  hasStructuredPrice?: boolean;
+  hasStructuredSla?: boolean;
   /** 不传就用内置词表。调用方应传入已发布版本，草稿不能传进来。 */
   handoverWords?: string[];
 }): TurnPlan {
@@ -29,24 +81,78 @@ export function planCustomerTurn(input: {
   }
   const text = input.customerText.trim();
   if (!text) return { status: "skipped", reason: "empty", suggestionText: null };
-  if (handoverWordsMatch(text, input.handoverWords ?? DEFAULT_HANDOVER_WORDS)) {
-    return { status: "handover", reason: "rule_handover", suggestionText: "这句话需要人工处理。系统没有生成要发给顾客的内容。" };
+
+  const words = input.handoverWords ?? DEFAULT_HANDOVER_WORDS;
+  const intent = classifyCustomerIntent(text, words);
+  const hasKnowledge = Boolean(input.hasKnowledgeEvidence);
+
+  if (intent === "handover") {
+    return {
+      status: "handover",
+      reason: "rule_handover",
+      suggestionText: "这句话需要人工处理。系统没有生成要发给顾客的内容。",
+    };
   }
-  if (PRICE_ASK.test(text) && !input.hasStructuredPrice) {
-    return { status: "handover", reason: "needs_price_table", suggestionText: "问到价格或是否收费，还没有结构化价格表。请人工确认后再回复。" };
+
+  if (intent === "chitchat") {
+    if (GREETING.test(text)) {
+      return { status: "suggestion", reason: "greeting", suggestionText: "在的，请问有什么可以帮您？" };
+    }
+    // 闲聊：有模型用模型；没有就固定短回。但模型若自认要人工确认，仍转人工（并对客可发这句）。
+    if (input.modelConfigured && input.modelReply?.trim()) {
+      const reply = scrubPlatformNames(input.modelReply).trim();
+      if (MODEL_CANT.test(reply)) {
+        return {
+          status: "handover",
+          reason: "knowledge_insufficient",
+          suggestionText: reply || CUSTOMER_CONFIRM,
+        };
+      }
+      if (reply && reply.length <= 500 && !/退款|赔偿|补偿|改价/.test(reply)) {
+        return { status: "suggestion", reason: "chitchat", suggestionText: reply };
+      }
+    }
+    return { status: "suggestion", reason: "chitchat", suggestionText: "在的，您说，我听着呢。" };
   }
-  if (SLA_ASK.test(text) && !input.hasStructuredSla) {
-    return { status: "handover", reason: "needs_sla_table", suggestionText: "问到洗护时效，还没有结构化时效表。请人工确认后再回复。" };
+
+  // —— 以下是咨询 ——
+  if (!hasKnowledge && !input.hasStructuredPrice && !input.hasStructuredSla) {
+    return {
+      status: "handover",
+      reason: "knowledge_miss",
+      // 对客可发；同时会建待接管并推企微。
+      suggestionText: CUSTOMER_CONFIRM,
+    };
   }
-  if (GREETING.test(text)) {
-    return { status: "suggestion", reason: "greeting", suggestionText: "在的，请问有什么可以帮您？" };
-  }
+
   if (!input.modelConfigured || !input.modelReply?.trim()) {
-    return { status: "handover", reason: "model_unconfigured", suggestionText: "模型还没配置，请人工回复。系统没有向顾客发送任何内容。" };
+    return {
+      status: "handover",
+      reason: "model_unconfigured",
+      suggestionText: "模型还没配置，请人工回复。系统没有向顾客发送任何内容。",
+    };
   }
-  const guarded = guardModelReply(input.modelReply, input);
+
+  const reply = scrubPlatformNames(input.modelReply).trim();
+  if (MODEL_CANT.test(reply)) {
+    return {
+      status: "handover",
+      reason: "knowledge_insufficient",
+      suggestionText: reply || CUSTOMER_CONFIRM,
+    };
+  }
+
+  const guarded = guardModelReply(reply, {
+    hasStructuredPrice: Boolean(input.hasStructuredPrice),
+    hasStructuredSla: Boolean(input.hasStructuredSla),
+    hasKnowledgeEvidence: hasKnowledge,
+  });
   if (!guarded.ok) {
-    return { status: "handover", reason: guarded.reason, suggestionText: "模型草稿没有通过审核，请人工回复。系统没有发送这句草稿。" };
+    return {
+      status: "handover",
+      reason: guarded.reason,
+      suggestionText: "模型草稿没有通过审核，请人工回复。系统没有发送这句草稿。",
+    };
   }
   return { status: "suggestion", reason: "model", suggestionText: guarded.text };
 }
@@ -62,18 +168,31 @@ export function scrubPlatformNames(text: string): string {
     .replace(/Meituan|Douyin|TikTok/gi, "线上渠道");
 }
 
-/** 审核是确定代码。没有结构化依据时，草稿里不能出现金额或天数。平台名先擦掉再审。 */
+/**
+ * 审核是确定代码。
+ * 有结构化表或本轮知识命中时，允许出现金额/天数/免费等表述；否则拦截，避免瞎编。
+ * 退款、赔偿、改价承诺仍默认拦截（除非有结构化价格依据）。
+ */
 export function guardModelReply(
   reply: string,
-  evidence: { hasStructuredPrice: boolean; hasStructuredSla: boolean },
+  evidence: {
+    hasStructuredPrice: boolean;
+    hasStructuredSla: boolean;
+    hasKnowledgeEvidence?: boolean;
+  },
 ): { ok: true; text: string } | { ok: false; reason: string } {
   const text = scrubPlatformNames(reply).trim();
   if (!text || text.length > 500) return { ok: false, reason: "guard_length" };
   if (/美团|抖音|点评|Meituan|Douyin/i.test(text)) return { ok: false, reason: "guard_platform" };
-  if (/退款|赔偿|补偿|改价|免费/.test(text) && !evidence.hasStructuredPrice) {
+
+  const priceOk = evidence.hasStructuredPrice || Boolean(evidence.hasKnowledgeEvidence);
+  const slaOk = evidence.hasStructuredSla || Boolean(evidence.hasKnowledgeEvidence);
+
+  if (/退款|赔偿|补偿|改价/.test(text) && !evidence.hasStructuredPrice) {
     return { ok: false, reason: "guard_promise" };
   }
-  if (/\d+\s*元/.test(text) && !evidence.hasStructuredPrice) return { ok: false, reason: "guard_price" };
-  if (/\d+\s*天/.test(text) && !evidence.hasStructuredSla) return { ok: false, reason: "guard_sla" };
+  if (/免费/.test(text) && !priceOk) return { ok: false, reason: "guard_promise" };
+  if (/\d+\s*元/.test(text) && !priceOk) return { ok: false, reason: "guard_price" };
+  if (/\d+\s*天/.test(text) && !slaOk) return { ok: false, reason: "guard_sla" };
   return { ok: true, text };
 }

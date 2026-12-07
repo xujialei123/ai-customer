@@ -44,9 +44,14 @@ export function customerIdentity(avatarUrl: string, nickname: string): {
   return { key, level: "nickname_only", conversationKey: key };
 }
 
+export type MeituanOpenSkip =
+  | { open: string }
+  | { open: null; reason: string; pending: string[] };
+
 /**
  * 当前屏要不要点开下一位。
- * 同一屏有同名时谁都不点。冷却没到也不点，避免每轮都把正在看的会话抢走。
+ * 同名只跳过「撞名的那几个」，不因别人同名就整屏都不点。
+ * 冷却没到也不点，避免每轮都把正在看的会话抢走。
  */
 export function nextMeituanOpen(input: {
   rows: { name: string; unread: number; pendingReply: boolean }[];
@@ -57,22 +62,81 @@ export function nextMeituanOpen(input: {
   lastOpenAt: number;
   cooldownMs: number;
 }): string | null {
-  if (input.now - input.lastOpenAt < input.cooldownMs) return null;
-  const seen = new Set<string>();
+  return decideMeituanOpen(input).open;
+}
+
+/** 带原因，方便日志看出是白名单没命中、撞名还是冷却。 */
+export function decideMeituanOpen(input: {
+  rows: { name: string; unread: number; pendingReply: boolean }[];
+  openCustomer: string;
+  audience: AiReplyAudience;
+  names: string[];
+  now: number;
+  lastOpenAt: number;
+  cooldownMs: number;
+}): MeituanOpenSkip {
+  const pending = input.rows
+    .filter((row) => row.name.trim() && (row.unread > 0 || row.pendingReply))
+    .map((row) => row.name.trim());
+  if (input.now - input.lastOpenAt < input.cooldownMs) {
+    return { open: null, reason: `冷却中还剩约 ${Math.ceil((input.cooldownMs - (input.now - input.lastOpenAt)) / 1000)} 秒`, pending };
+  }
+  const counts = new Map<string, number>();
   for (const row of input.rows) {
     const name = row.name.trim();
     if (!name) continue;
-    if (seen.has(name)) return null;
-    seen.add(name);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  const target = input.rows.find((row) => {
+  let blockedDuplicate = false;
+  let blockedWhitelist = false;
+  let blockedCurrent = false;
+  for (const row of input.rows) {
     const name = row.name.trim();
-    if (!name || name === input.openCustomer) return false;
-    if (row.unread <= 0 && !row.pendingReply) return false;
-    if (input.audience === "whitelist" && !replyNameListed(input.names, name)) return false;
-    return true;
-  });
-  return target?.name.trim() ?? null;
+    if (!name) continue;
+    if (row.unread <= 0 && !row.pendingReply) continue;
+    if (name === input.openCustomer) {
+      blockedCurrent = true;
+      continue;
+    }
+    if ((counts.get(name) ?? 0) > 1) {
+      blockedDuplicate = true;
+      continue;
+    }
+    if (input.audience === "whitelist" && !replyNameListed(input.names, name)) {
+      blockedWhitelist = true;
+      continue;
+    }
+    return { open: name, pending };
+  }
+  if (blockedCurrent && pending.every((name) => name === input.openCustomer)) {
+    return { open: null, reason: `当前已在 ${input.openCustomer || "该会话"}，无需再点`, pending };
+  }
+  // 当前已是白名单会话时，不要用「不在白名单」吓人——多半是旁边还有名单外待回复。
+  if (blockedCurrent && input.openCustomer) {
+    const extras = pending.filter((name) => name !== input.openCustomer);
+    if (extras.length > 0 && blockedWhitelist) {
+      return {
+        open: null,
+        reason: `当前已在 ${input.openCustomer}；其余待回复不在白名单或不点`,
+        pending,
+      };
+    }
+    if (extras.length > 0 && blockedDuplicate) {
+      return {
+        open: null,
+        reason: `当前已在 ${input.openCustomer}；其余待回复撞名不点`,
+        pending,
+      };
+    }
+    return { open: null, reason: `当前已在 ${input.openCustomer}，无需再点`, pending };
+  }
+  if (blockedDuplicate && !blockedWhitelist) {
+    return { open: null, reason: "待回复昵称在列表里撞名，为防串会话不点", pending };
+  }
+  if (blockedWhitelist) {
+    return { open: null, reason: "待回复不在白名单（或撞名已跳过）", pending };
+  }
+  return { open: null, reason: "没有可点的未读/待回复", pending };
 }
 
 /** 只保留有正文、有消息编号的气泡，并按气泡上的时间从旧到新排。 */

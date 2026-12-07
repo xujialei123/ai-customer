@@ -26,7 +26,8 @@ export function connectWorkspaceSocket(input: {
     const query = ticket
       ? `ticket=${encodeURIComponent(ticket)}`
       : `token=${encodeURIComponent(token)}`;
-    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.hostname}:3001/?${query}`;
+    // 同源 /ws/：生产经 Nginx 反代到本机 3001；开发经 Vite proxy。不直连公网 3001。
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/?${query}`;
     socket = new WebSocket(url);
     socket.addEventListener("open", () => {
       attempt = 0;

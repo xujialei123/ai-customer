@@ -7,7 +7,7 @@
       </div>
       <el-button @click="load">刷新</el-button>
     </div>
-    <section class="page-card">
+    <section class="page-card desktop-table">
       <el-table :data="items" empty-text="当前没有待处理接管">
         <el-table-column prop="customer_name" label="顾客" width="140" />
         <el-table-column prop="platform_code" label="平台" width="100" />
@@ -23,6 +23,19 @@
           </template>
         </el-table-column>
       </el-table>
+    </section>
+    <section class="mobile-list">
+      <p v-if="items.length === 0" class="empty">当前没有待处理接管</p>
+      <article v-for="row in items" :key="row.id" class="card">
+        <div class="card-top">
+          <strong>{{ row.customer_name }}</strong>
+          <span class="tag">{{ row.status }}</span>
+        </div>
+        <p class="meta">{{ row.platform_code }} · {{ row.reason_code }}</p>
+        <p class="summary">{{ row.summary_text || "无摘要" }}</p>
+        <p class="meta">指派：{{ row.assignee?.name ?? "—" }}</p>
+        <el-button type="primary" class="open-btn" @click="go(row.conversation_id)">打开工作台</el-button>
+      </article>
     </section>
   </div>
 </template>
@@ -57,3 +70,56 @@ function go(conversationId: string): void {
 
 onMounted(() => load());
 </script>
+
+<style scoped>
+.mobile-list {
+  display: none;
+}
+.empty {
+  color: var(--text-secondary);
+  margin: 0;
+}
+.card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  margin-bottom: 10px;
+}
+.card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.tag {
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.meta {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.summary {
+  margin: 8px 0;
+  font-size: 14px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.open-btn {
+  width: 100%;
+  margin-top: 4px;
+}
+@media (max-width: 900px) {
+  .desktop-table {
+    display: none;
+  }
+  .mobile-list {
+    display: block;
+  }
+}
+</style>

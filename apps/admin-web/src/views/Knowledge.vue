@@ -94,25 +94,29 @@
           >
             <div class="upload-tip">
               <strong>拖拽文件到此处，或点击选择</strong>
-              <p>支持 CSV（多篇）、TXT / Markdown（单篇）。PDF、Word、图片 OCR 暂不支持。</p>
+              <p>TXT / Markdown 直接入库：文件名当标题，正文自动读取，类别默认「未分类」。CSV 可一次多篇。发布后才会切分并 embedding。PDF、Word 暂不支持。</p>
             </div>
           </el-upload>
-          <template v-if="fileKind === 'text'">
-            <el-form label-position="top" class="text-form">
-              <el-form-item label="标题">
-                <el-input v-model="textTitle" maxlength="120" />
-              </el-form-item>
-              <el-form-item label="类别">
-                <el-select v-model="textCategory" style="width: 100%">
-                  <el-option v-for="item in categories" :key="item" :label="item" :value="item" />
-                </el-select>
-              </el-form-item>
-            </el-form>
-          </template>
+          <p v-if="fileKind === 'text'" class="muted">将写入草稿「{{ textTitle || "（无标题）" }}」，无需再填标题或正文。</p>
         </el-tab-pane>
-        <el-tab-pane label="粘贴 CSV" name="csv">
-          <p class="muted">第一行表头：标题,类别,正文。类别须在固定名单内。</p>
-          <el-input v-model="csv" type="textarea" :rows="8" placeholder="标题,类别,正文" />
+        <el-tab-pane label="粘贴文字" name="paste">
+          <el-form label-position="top" class="text-form">
+            <el-form-item label="标题（可空，空则用正文首行）">
+              <el-input v-model="pasteTitle" maxlength="120" placeholder="例如：上门取送话术" />
+            </el-form-item>
+            <el-form-item label="正文">
+              <el-input
+                v-model="pasteBody"
+                type="textarea"
+                :rows="12"
+                placeholder="直接粘贴培训话术、制度说明等纯文字，不必做成 CSV。"
+              />
+            </el-form-item>
+          </el-form>
+        </el-tab-pane>
+        <el-tab-pane label="批量 CSV" name="csv">
+          <p class="muted">一次多篇时用。表头：标题,正文（类别可省略）。日常粘贴话术请用「粘贴文字」。</p>
+          <el-input v-model="csv" type="textarea" :rows="8" placeholder="标题,正文" />
         </el-tab-pane>
       </el-tabs>
       <el-table v-if="importErrors.length" :data="importErrors" class="error-table">
@@ -131,8 +135,8 @@
         <el-form-item label="标题">
           <el-input v-model="editForm.title" maxlength="120" />
         </el-form-item>
-        <el-form-item label="类别">
-          <el-select v-model="editForm.category" style="width: 100%">
+        <el-form-item label="类别（可选）">
+          <el-select v-model="editForm.category" style="width: 100%" clearable placeholder="未分类">
             <el-option v-for="item in categories" :key="item" :label="item" :value="item" />
           </el-select>
         </el-form-item>
@@ -140,7 +144,7 @@
           <el-input v-model="editForm.body" type="textarea" :rows="12" />
         </el-form-item>
       </el-form>
-      <p class="muted">保存只改草稿，不会自动发布，也不会立刻调用千问。</p>
+      <p class="muted">一般上传文件即可。这里只在需要改草稿时用；保存不会自动发布。</p>
       <template #footer>
         <el-button @click="editorOpen = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="saveDraft">保存草稿</el-button>
@@ -171,7 +175,7 @@ interface GoldenReport {
   items: Array<{ id: string; question: string; expect_hit: boolean; passed: boolean; detail: string }>;
 }
 
-const categories = ["服务范围", "价格", "时效", "洗涤与护理", "团购使用规则", "取送流程", "售后原则", "投诉升级", "话术"];
+const categories = ["未分类", "服务范围", "价格", "时效", "洗涤与护理", "团购使用规则", "取送流程", "售后原则", "投诉升级", "话术"];
 
 const session = useSession();
 const canWrite = computed(() => session.permissions.includes("knowledge.write"));
@@ -181,7 +185,9 @@ const hits = ref<{ body: string; score: number }[]>([]);
 const query = ref("");
 const uploader = ref(false);
 const uploadTab = ref("file");
-const csv = ref("标题,类别,正文\n");
+const csv = ref("标题,正文\n");
+const pasteTitle = ref("");
+const pasteBody = ref("");
 const importErrors = ref<{ row: number; title: string; message: string }[]>([]);
 const missDate = ref(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
 const misses = ref<{ query: string; count: number; last_at: string }[]>([]);
@@ -190,12 +196,11 @@ const uploading = ref(false);
 const selectedFile = ref<File | null>(null);
 const fileKind = ref<"csv" | "text" | null>(null);
 const textTitle = ref("");
-const textCategory = ref("取送流程");
 const textBody = ref("");
 const editorOpen = ref(false);
 const saving = ref(false);
 const editingId = ref("");
-const editForm = ref({ title: "", category: "取送流程", body: "" });
+const editForm = ref({ title: "", category: "未分类", body: "" });
 
 function statusLabel(status: string): string {
   if (status === "draft") return "草稿";
@@ -317,29 +322,53 @@ async function importCsvText(text: string): Promise<void> {
   ElMessage.success(`写入 ${result.created.length} 篇草稿，失败 ${result.errors.length} 行`);
 }
 
+/** 粘贴正文：标题可空，取首行非空文字当标题。 */
+function titleFromPaste(title: string, body: string): string {
+  const named = title.trim();
+  if (named) return named.slice(0, 120);
+  const first = body
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (first) return first.slice(0, 120);
+  return `粘贴文稿 ${new Date().toLocaleString("zh-CN", { hour12: false })}`;
+}
+
+async function createTextDraft(title: string, body: string, sourceFilename?: string): Promise<void> {
+  await api("/api/v1/knowledge/documents", {
+    method: "POST",
+    body: JSON.stringify({
+      title: titleFromPaste(title, body),
+      body,
+      source_filename: sourceFilename,
+    }),
+  });
+}
+
 async function submitUpload(): Promise<void> {
   uploading.value = true;
   importErrors.value = [];
   try {
-    if (uploadTab.value === "csv" || fileKind.value === "csv") {
-      await importCsvText(csv.value);
-    } else if (fileKind.value === "text") {
-      if (!textTitle.value.trim() || !textBody.value.trim()) {
-        ElMessage.error("请填写标题，并确保文件有正文");
+    if (uploadTab.value === "paste") {
+      if (!pasteBody.value.trim()) {
+        ElMessage.error("请粘贴正文");
         return;
       }
-      await api("/api/v1/knowledge/documents", {
-        method: "POST",
-        body: JSON.stringify({
-          title: textTitle.value.trim(),
-          category: textCategory.value,
-          body: textBody.value,
-          source_filename: selectedFile.value?.name,
-        }),
-      });
-      ElMessage.success("已写入 1 篇草稿");
+      await createTextDraft(pasteTitle.value, pasteBody.value, "paste.txt");
+      ElMessage.success("已写入 1 篇草稿（发布后才可检索）");
+      pasteTitle.value = "";
+      pasteBody.value = "";
+    } else if (uploadTab.value === "csv" || fileKind.value === "csv") {
+      await importCsvText(csv.value);
+    } else if (fileKind.value === "text") {
+      if (!textBody.value.trim()) {
+        ElMessage.error("文件没有可读正文");
+        return;
+      }
+      await createTextDraft(textTitle.value, textBody.value, selectedFile.value?.name);
+      ElMessage.success("已写入 1 篇草稿（发布后才可检索）");
     } else {
-      ElMessage.error("请先选择文件，或切换到粘贴 CSV");
+      ElMessage.error("请先选择文件，或切换到「粘贴文字」");
       return;
     }
     uploader.value = false;

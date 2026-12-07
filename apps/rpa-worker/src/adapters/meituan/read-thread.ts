@@ -72,9 +72,12 @@ function clickSessionName(name: string): boolean {
     const className = String(element.className || "");
     return /sessionItem_[A-Za-z0-9_-]+/.test(className) && !/sessionItemWrapper/.test(className);
   });
+  // 与列表解析一致：优先昵称节点，否则用行内第一行，避免读到了名字却点不中。
   const hit = items.find((element) => {
     const nickname = (element.querySelector("[class*='sessionNickname_'], [class*='Nickname']")?.textContent || "").trim();
-    return nickname === target;
+    const lines = (element.textContent || "").split(/\n/).map((line) => line.trim()).filter(Boolean);
+    const label = nickname || lines[0] || "";
+    return label === target;
   });
   if (!hit) return false;
   (hit as HTMLElement).click();

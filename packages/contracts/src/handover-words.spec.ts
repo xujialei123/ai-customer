@@ -13,7 +13,8 @@ test("草稿里的新词不会被当成已发布词表", () => {
     hasStructuredSla: false,
     handoverWords: ["投诉", "赔偿", "人工"],
   });
-  assert.equal(plan.reason, "model_unconfigured");
+  // 咨询类无知识命中 → knowledge_miss（不再先卡模型是否配置）
+  assert.equal(plan.reason, "knowledge_miss");
 });
 
 test("人呢、在吗这类催促不算转人工，转人工仍要命中", () => {

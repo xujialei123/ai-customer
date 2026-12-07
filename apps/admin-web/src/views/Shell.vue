@@ -1,6 +1,7 @@
 <template>
-  <div class="shell">
-    <aside class="sidebar">
+  <div class="shell" :class="{ 'menu-open': menuOpen }">
+    <div v-if="menuOpen" class="nav-mask" @click="menuOpen = false" />
+    <aside class="sidebar" :class="{ open: menuOpen }">
       <div class="brand">
         <span class="brand-mark">AIC</span>
         <div>
@@ -8,7 +9,7 @@
           <small>管理后台</small>
         </div>
       </div>
-      <nav class="menu scroll-y">
+      <nav class="menu scroll-y" @click="onNavClick">
         <section v-for="group in visibleGroups" :key="group.title" class="menu-group">
           <div class="menu-title">{{ group.title }}</div>
           <router-link
@@ -25,7 +26,14 @@
     </aside>
     <div class="frame">
       <header class="topbar">
-        <div class="crumb">{{ currentLabel }}</div>
+        <div class="topbar-left">
+          <button class="menu-toggle" type="button" aria-label="打开菜单" @click="menuOpen = !menuOpen">
+            <span />
+            <span />
+            <span />
+          </button>
+          <div class="crumb">{{ currentLabel }}</div>
+        </div>
         <div class="topbar-right">
           <span class="user">{{ session.me?.name }}</span>
           <el-button text @click="logout">退出</el-button>
@@ -41,7 +49,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { clearSession } from "../api";
 import { useSession } from "../session";
@@ -60,6 +68,7 @@ interface MenuGroup {
 const route = useRoute();
 const router = useRouter();
 const session = useSession();
+const menuOpen = ref(false);
 
 const groups: MenuGroup[] = [
   {
@@ -129,6 +138,15 @@ function isActive(path: string): boolean {
   return route.path === path || route.path.startsWith(`${path}/`);
 }
 
+function onNavClick(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("a")) menuOpen.value = false;
+}
+
+watch(() => route.fullPath, () => {
+  menuOpen.value = false;
+});
+
 onMounted(async () => {
   if (!session.loaded) await session.load();
 });
@@ -145,6 +163,7 @@ function logout(): void {
   display: grid;
   grid-template-columns: var(--sidebar-width) 1fr;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: var(--bg-page);
 }
@@ -158,6 +177,7 @@ function logout(): void {
   background: #111827;
   color: #e5e7eb;
   border-right: 1px solid #0b1220;
+  z-index: 40;
 }
 
 .brand {
@@ -255,6 +275,7 @@ function logout(): void {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -269,15 +290,47 @@ function logout(): void {
   border-bottom: 1px solid var(--border);
 }
 
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.menu-toggle {
+  display: none;
+  width: 36px;
+  height: 36px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.menu-toggle span {
+  display: block;
+  height: 2px;
+  background: var(--text-primary);
+  border-radius: 1px;
+}
+
 .crumb {
   font-size: 14px;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar-right {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .user {
@@ -303,5 +356,56 @@ function logout(): void {
 .content-workspace {
   height: 100%;
   overflow: hidden;
+}
+
+.nav-mask {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .shell {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(280px, 86vw);
+    transform: translateX(-105%);
+    transition: transform 0.2s ease;
+    box-shadow: none;
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+    box-shadow: 8px 0 24px rgba(15, 23, 42, 0.28);
+  }
+
+  .nav-mask {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(15, 23, 42, 0.45);
+  }
+
+  .menu-toggle {
+    display: flex;
+  }
+
+  .topbar {
+    padding: 0 12px;
+  }
+
+  .user {
+    max-width: 88px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .content {
+    padding: 12px;
+  }
 }
 </style>

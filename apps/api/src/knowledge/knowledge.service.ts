@@ -10,7 +10,12 @@ import { PrismaService } from "../common/prisma.service";
 import type { AuthUser } from "../common/request-context";
 import { embedTexts, vectorLiteral } from "../ai/openai-compat";
 import { LlmConfigService, type ResolvedLlmEndpoint } from "../ai/llm-config.service";
-import { KNOWLEDGE_CATEGORIES, parseKnowledgeCsv, type KnowledgeImportError } from "./knowledge-import";
+import {
+  DEFAULT_KNOWLEDGE_CATEGORY,
+  KNOWLEDGE_CATEGORIES,
+  parseKnowledgeCsv,
+  type KnowledgeImportError,
+} from "./knowledge-import";
 import { mergeHybridHits, rankPublishedChunks, splitKnowledgeBody } from "./knowledge-search";
 
 interface GoldenQuestion {
@@ -87,12 +92,10 @@ export class KnowledgeService {
   async updateDraft(
     actor: AuthUser,
     documentId: string,
-    input: { title: string; category: string; body: string },
+    input: { title: string; category?: string; body: string },
     ip?: string,
   ) {
-    if (!KNOWLEDGE_CATEGORIES.includes(input.category as (typeof KNOWLEDGE_CATEGORIES)[number])) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "validation_failed", `类别必须是：${KNOWLEDGE_CATEGORIES.join("、")}`);
-    }
+    const category = normalizeKnowledgeCategory(input.category);
     const document = await this.prisma.knowledgeDocument.findFirst({
       where: { id: documentId, brandId: actor.brandId, status: { not: "deleted" } },
       include: { versions: { orderBy: { versionNo: "desc" }, take: 1 } },
@@ -105,7 +108,7 @@ export class KnowledgeService {
     await this.prisma.$transaction(async (tx) => {
       await tx.knowledgeDocument.update({
         where: { id: document.id },
-        data: { title: input.title, category: input.category },
+        data: { title: input.title, category },
       });
       await tx.knowledgeDocumentVersion.update({
         where: { id: version.id },
@@ -118,7 +121,7 @@ export class KnowledgeService {
           action: "knowledge.draft.update",
           objectType: "knowledge_document",
           objectId: document.id,
-          summary: { title: input.title, category: input.category },
+          summary: { title: input.title, category },
           ip: ip ?? null,
         },
       });
@@ -172,19 +175,17 @@ export class KnowledgeService {
     return this.getDocument(actor, documentId);
   }
 
-  /** 单篇草稿。正文原样保存，发布前不参与检索。 */
+  /** 单篇草稿。正文原样保存，发布前不参与检索。类别可空，默认未分类。 */
   async createDocument(
     actor: AuthUser,
-    input: { title: string; category: string; body: string; source_filename?: string },
+    input: { title: string; category?: string; body: string; source_filename?: string },
     ip?: string,
   ) {
-    if (!KNOWLEDGE_CATEGORIES.includes(input.category as (typeof KNOWLEDGE_CATEGORIES)[number])) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "validation_failed", `类别必须是：${KNOWLEDGE_CATEGORIES.join("、")}`);
-    }
+    const category = normalizeKnowledgeCategory(input.category);
     const document = await this.prisma.knowledgeDocument.create({
       data: {
         brandId: actor.brandId,
-        category: input.category,
+        category,
         title: input.title,
         status: "uploaded",
         createdBy: actor.id,
@@ -202,7 +203,7 @@ export class KnowledgeService {
         objectId: document.id,
         summary: {
           title: input.title,
-          category: input.category,
+          category,
           source_filename: input.source_filename ?? null,
         },
         ip: ip ?? null,
@@ -592,4 +593,13 @@ function parseOptionalDate(value: string | null | undefined): Date | null {
     throw new ApiException(HttpStatus.BAD_REQUEST, "validation_failed", "有效期时间格式不对");
   }
   return parsed;
+}
+
+/** 空类别按未分类；名单外拒绝，避免乱写污染列表。 */
+function normalizeKnowledgeCategory(raw: string | undefined | null): (typeof KNOWLEDGE_CATEGORIES)[number] {
+  const value = (raw ?? "").trim() || DEFAULT_KNOWLEDGE_CATEGORY;
+  if (!KNOWLEDGE_CATEGORIES.includes(value as (typeof KNOWLEDGE_CATEGORIES)[number])) {
+    throw new ApiException(HttpStatus.BAD_REQUEST, "validation_failed", `类别必须是：${KNOWLEDGE_CATEGORIES.join("、")}`);
+  }
+  return value as (typeof KNOWLEDGE_CATEGORIES)[number];
 }

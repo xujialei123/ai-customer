@@ -11,12 +11,13 @@ import { join } from "node:path";
 import { createAppLogger } from "@aic/logger";
 import {
   hasDuplicateNames,
-  listNeedsAttention,
+  listNeedsAttentionScoped,
   planPatrol,
   replyNameListed,
   summarizePlatform,
   type PageState,
 } from "@aic/contracts";
+import { execSync } from "node:child_process";
 import {
   chromeProfileDir,
   DOUYIN_HOME_URL,
@@ -47,14 +48,22 @@ import { captureOneClick, pageMatchesPatterns, probeSelectors } from "./recordin
 import { openMeituanSession, readMeituanThread } from "./adapters/meituan/read-thread";
 import { sendDouyinReply } from "./adapters/douyin/send";
 import { sendMeituanReply } from "./adapters/meituan/send";
-import { meituanIngressItems, nextMeituanOpen, type IngressDraft } from "./adapters/meituan/transcript";
-import { ChromeSession, pageStateAfterRead, pickOpenPage, targetsOf, type OpenPage } from "./chrome";
+import { decideMeituanOpen, meituanIngressItems, type IngressDraft } from "./adapters/meituan/transcript";
+import { ChromeSession, detectCurrentTab, pageStateAfterRead, pickOpenPage, targetsOf, type OpenPage } from "./chrome";
 import { releaseLock, tryAcquireLock } from "./lock";
 import { loadDotEnv } from "./load-env";
 import { activePlatforms, detectFromTargets } from "./platform-registry";
 import { isDouyinListNoise, readDouyinList, readMeituanList } from "./read-pages";
 
 loadDotEnv();
+/** Windows 黑窗口默认 GBK，pino 输出 UTF-8 会乱码；与 edge-kit 的 chcp 65001 对齐。 */
+if (process.platform === "win32") {
+  try {
+    execSync("chcp 65001 >nul", { stdio: "ignore", windowsHide: true, shell: true });
+  } catch {
+    /* 控制台代码页改不了也不阻塞边端 */
+  }
+}
 const log = createAppLogger({ service: "rpa-worker" });
 
 const lockPath = process.env.EDGE_LOCK_PATH || join(tmpdir(), "aic-edge.lock");
@@ -79,6 +88,8 @@ let lastMeituanOpenAt = 0;
 let lastDouyinOpenAt = 0;
 const lastRecordedOpenAt = new Map<string, number>();
 let tokenWarned = false;
+let meituanAccountWarned = false;
+let lastMeituanSkipLog = "";
 let cloud: CloudView = {
   meituanAccountId: "",
   douyinAccountId: "",
@@ -170,7 +181,7 @@ async function patrol(): Promise<void> {
   }
 }
 
-/** 看一轮已注册的 active 平台。美团还有未读就不把抖音拉到前台。这一轮只读列表，不点开会话、不点发送。 */
+/** 看一轮已注册的 active 平台。当前前台 tab 有未读就先清完再切。这一轮只读列表，不点开会话、不点发送。 */
 async function inspectOnce(now: number): Promise<Round> {
   const launch = await ensureDebugChrome({ endpoint: cdp, profileDir, chromePath: process.env.EDGE_CHROME_PATH });
   if (launch.status === "missing-binary") {
@@ -207,7 +218,11 @@ async function inspectOnce(now: number): Promise<Round> {
     meituanRows = read.rows;
   }
 
-  const meituanBusy = meituan === "ready" && meituanListReady && listNeedsAttention(meituanRows);
+  const audienceScope = { audience: cloud.audience, names: cloud.names };
+  const meituanBusy =
+    meituan === "ready"
+    && meituanListReady
+    && listNeedsAttentionScoped(meituanRows, audienceScope);
 
   // 先读抖音列表再排班：有未读时冷却必须让路，否则会一直停在「冷却中」切不过去。
   let douyinRows: { name: string; unread: number; pendingReply: boolean }[] = [];
@@ -221,14 +236,22 @@ async function inspectOnce(now: number): Promise<Round> {
     douyinRows = douyinList.rows;
   }
   const douyinNames = douyinRows.filter((row) => !isDouyinListNoise(row.name));
-  const douyinBusy = douyin === "ready" && douyinList?.structure === "list" && listNeedsAttention(douyinNames);
+  const douyinBusy =
+    douyin === "ready"
+    && douyinList?.structure === "list"
+    && listNeedsAttentionScoped(douyinNames, audienceScope);
 
+  // 以浏览器真实前台为准；读不到时退回本进程记忆的 foreground。
+  const seenTab = await detectCurrentTab(pages);
+  const currentTab = seenTab !== "none" ? seenTab : foreground;
+  if (currentTab !== "none") foreground = currentTab;
   const plan = planPatrol({
     meituan,
     douyin,
     meituanBusy,
     meituanListReady: meituan === "ready" ? meituanListReady : true,
     douyinBusy,
+    currentTab,
     now,
     douyinCooldownUntil,
   });
@@ -260,15 +283,31 @@ async function inspectOnce(now: number): Promise<Round> {
     { platform: "douyin" as const, items: douyinUploads },
     ...recordedBatches,
   ].filter((batch) => batch.items.length > 0);
-  const meituanDuplicate = hasDuplicateNames(meituanRows) ? "，同一屏有同名，不点开" : "";
-  const douyinDuplicate = hasDuplicateNames(douyinNames) ? "，同一屏有同名，不点开" : "";
+  const meituanDuplicate = hasDuplicateNames(meituanRows) ? "，列表有同名（撞名者不点）" : "";
+  const douyinDuplicate = hasDuplicateNames(douyinNames) ? "，列表有同名（撞名者不点）" : "";
   const recordedNote = recordedBatches.length
     ? `，录制包 ${recordedBatches.map((item) => item.platform).join("/")}`
     : "";
-  const counted = plan.focus === "douyin" || douyinBusy
-    ? `${counts("抖音", douyinNames)}${douyinDuplicate}`
-    : `${meituanListReady ? counts("美团", meituanRows) : ""}${meituanDuplicate}`;
-  return finish(true, meituan, douyin, plan.focus, `${plan.reason}${counted}${recordedNote}`, uploads, detection.detected_platforms, detection.unknown_tab_hosts);
+  const counted =
+    plan.focus === "douyin"
+      ? `${counts("抖音", douyinNames)}${douyinDuplicate}`
+      : plan.focus === "meituan"
+        ? `${meituanListReady ? counts("美团", meituanRows) : ""}${meituanDuplicate}`
+        : "";
+  const scopeNote =
+    cloud.audience === "whitelist" && (meituanBusy || douyinBusy)
+      ? "，仅白名单未读占平台"
+      : "";
+  return finish(
+    true,
+    meituan,
+    douyin,
+    plan.focus,
+    `${plan.reason}${counted}${scopeNote}${recordedNote}`,
+    uploads,
+    detection.detected_platforms,
+    detection.unknown_tab_hosts,
+  );
 }
 
 /** 只为 registry 里 capability=active 的平台补入口。指纹占位平台绝不开标签。 */
@@ -364,20 +403,41 @@ async function collectMeituan(
     ? items.filter((item) => cloud.audience === "all" || replyNameListed(cloud.names, item.nickname))
     : [];
   const uploads = allowed.filter((item) => !seenMessageIds.has(item.platformMessageId));
-  const openedName = cloud.meituanAccountId
-    ? nextMeituanOpen({
-      rows,
-      openCustomer,
-      audience: cloud.audience,
-      names: cloud.names,
-      now,
-      lastOpenAt: lastMeituanOpenAt,
-      cooldownMs: meituanOpenCooldownMs,
-    })
-    : null;
-  if (!openedName) return { uploads, opened: "" };
+  if (!cloud.meituanAccountId) {
+    if (!meituanAccountWarned) {
+      log.info("云端没有可用的美团平台账号（需在管理端登记并设为启用），本机只读列表不点开、不入库");
+      meituanAccountWarned = true;
+    }
+    return { uploads, opened: "" };
+  }
+  const decision = decideMeituanOpen({
+    rows,
+    openCustomer,
+    audience: cloud.audience,
+    names: cloud.names,
+    now,
+    lastOpenAt: lastMeituanOpenAt,
+    cooldownMs: meituanOpenCooldownMs,
+  });
+  if (!decision.open) {
+    if (decision.pending.length > 0) {
+      const line = `${decision.reason}|${decision.pending.slice(0, 8).join(",")}|${openCustomer}`;
+      if (line !== lastMeituanSkipLog) {
+        lastMeituanSkipLog = line;
+        log.info(
+          `美团未点开：${decision.reason}；待回复=[${decision.pending.slice(0, 8).join("、")}]；白名单=[${cloud.names.slice(0, 8).join("、")}]；当前打开=${openCustomer || "无"}`,
+        );
+      }
+    }
+    return { uploads, opened: "" };
+  }
+  lastMeituanSkipLog = "";
+  const openedName = decision.open;
   const opened = await openMeituanSession(page, openedName);
-  if (!opened) return { uploads, opened: "" };
+  if (!opened) {
+    log.info(`美团会话未能点开 ${openedName}（列表有此名但点击未命中）`);
+    return { uploads, opened: "" };
+  }
   lastMeituanOpenAt = now;
   // 点开后当轮立刻读气泡（含上滚历史），否则要等下一巡检才入库。
   await sleep(700);
@@ -423,7 +483,10 @@ async function collectDouyin(
   });
   if (!openedName) return { uploads, opened: "" };
   const opened = await openDouyinSession(page, openedName);
-  if (!opened) return { uploads, opened: "" };
+  if (!opened) {
+    log.info(`抖音会话未能点开 ${openedName}`);
+    return { uploads, opened: "" };
+  }
   lastDouyinOpenAt = now;
   await sleep(700);
   const after = await readDouyinThread(page);

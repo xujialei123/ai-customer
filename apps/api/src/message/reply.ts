@@ -174,10 +174,12 @@ export async function returnConversationToAi(
   });
   const now = new Date();
   const reasonCode = openTasks[0]?.reasonCode ?? "manual_takeover";
+  // 交还时不要把 trigger 改成「当前最后一句」。人工期间顾客新说的「你好」会被误判成 already_reviewed 再转人工。
+  // 保留原接管触发消息，只挡住那条已审过的；新消息交还给 AI 后应正常建议。
   if (openTasks.length > 0) {
     await db.takeoverTask.updateMany({
       where: { id: { in: openTasks.map((task) => task.id) } },
-      data: { status: "done", completionAction: "return_to_ai", completedAt: now, triggerMessageId: latest?.id },
+      data: { status: "done", completionAction: "return_to_ai", completedAt: now },
     });
   } else {
     await db.takeoverTask.create({
@@ -187,7 +189,7 @@ export async function returnConversationToAi(
         status: "done",
         completionAction: "return_to_ai",
         completedAt: now,
-        triggerMessageId: latest?.id,
+        triggerMessageId: latest?.id ?? null,
         assigneeUserId: input.actorUserId,
       },
     });
