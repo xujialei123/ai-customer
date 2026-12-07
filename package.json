@@ -15,6 +15,7 @@
     "dev:web": "pnpm --filter @aic/admin-web dev",
     "install:local": "node scripts/install.mjs",
     "edge:enroll": "node scripts/edge-enroll.mjs",
+    "edge:pack": "node scripts/pack-edge-runtime.mjs",
     "edge": "pnpm --filter @aic/rpa-worker dev",
     "db:generate": "prisma generate --schema database/prisma/schema.prisma",
     "db:migrate": "prisma migrate deploy --schema database/prisma/schema.prisma",

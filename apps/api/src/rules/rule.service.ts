@@ -11,10 +11,15 @@ import {
   type RuleDefinition,
   type RuleHit,
 } from "@aic/contracts";
+import { Prisma } from "@prisma/client";
 import { ApiException } from "../common/api-exception";
 import { PrismaService } from "../common/prisma.service";
 import { RedisService } from "../common/redis.service";
 import type { AuthUser } from "../common/request-context";
+
+function asJsonDocument(document: { rules: RuleDefinition[] }): Prisma.InputJsonValue {
+  return document as unknown as Prisma.InputJsonValue;
+}
 
 @Injectable()
 export class RuleService implements OnModuleInit, OnModuleDestroy {
@@ -56,7 +61,7 @@ export class RuleService implements OnModuleInit, OnModuleDestroy {
       orderBy: { versionNo: "desc" },
     });
     if (latest?.status === "draft") {
-      await this.prisma.ruleSet.update({ where: { id: latest.id }, data: { document: next } });
+      await this.prisma.ruleSet.update({ where: { id: latest.id }, data: { document: asJsonDocument(next) } });
     } else {
       await this.prisma.ruleSet.create({
         data: {
@@ -64,7 +69,7 @@ export class RuleService implements OnModuleInit, OnModuleDestroy {
           name: "default",
           versionNo: (latest?.versionNo ?? 0) + 1,
           status: "draft",
-          document: next,
+          document: asJsonDocument(next),
           createdBy: actor.id,
         },
       });
@@ -98,7 +103,7 @@ export class RuleService implements OnModuleInit, OnModuleDestroy {
       });
       await tx.ruleSet.update({
         where: { id: draft.id },
-        data: { status: "published", publishedAt: new Date(), publishedBy: actor.id, document },
+        data: { status: "published", publishedAt: new Date(), publishedBy: actor.id, document: asJsonDocument(document) },
       });
       await tx.auditLog.create({
         data: {
@@ -148,7 +153,7 @@ export class RuleService implements OnModuleInit, OnModuleDestroy {
         name: "default",
         versionNo: 1,
         status: "published",
-        document: defaultRuleDocument(),
+        document: asJsonDocument(defaultRuleDocument()),
         publishedAt: new Date(),
       },
     });

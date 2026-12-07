@@ -55,6 +55,8 @@ export class AppEnv {
   logLevel?: string;
   /** 日志目录；默认 logs，off 关闭落盘 */
   logDir?: string;
+  /** 边端便携 zip 路径；默认仓库/部署根下 artifacts/edge-runtime-win.zip */
+  edgeRuntimeZip?: string;
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {

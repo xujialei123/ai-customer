@@ -1,9 +1,12 @@
+import { existsSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { contractAcceptsSend, workerLiveness } from "@aic/contracts";
 import { ApiException } from "../common/api-exception";
 import { PrismaService } from "../common/prisma.service";
 import type { AuthUser } from "../common/request-context";
+import { AppEnv } from "../config/env";
 import { acceptIngressBatch, type IngressItem } from "../message/ingress";
 import { MessageService } from "../message/message.service";
 import { ReplyPolicyService } from "../settings/reply-policy.service";
@@ -39,11 +42,43 @@ export class RpaService {
     @Inject(MessageService) private readonly messages: MessageService,
     @Inject(RecordingService) private readonly recording: RecordingService,
     @Inject(ReplyPolicyService) private readonly replyPolicy: ReplyPolicyService,
+    @Inject(AppEnv) private readonly env: AppEnv,
   ) {}
 
   /** 管理端自动发送开闸且受众为白名单。 */
   private autoSendForBrand(brandId: string): Promise<boolean> {
     return this.replyPolicy.isAutoSendEnabled(brandId);
+  }
+
+  /**
+   * 边端便携 zip 绝对路径。
+   * 优先 EDGE_RUNTIME_ZIP；否则仓库/部署根下 artifacts/edge-runtime-win.zip。
+   */
+  resolveEdgeRuntimeZipPath(): string {
+    const configured = this.env.edgeRuntimeZip?.trim();
+    if (configured) return isAbsolute(configured) ? configured : join(process.cwd(), configured);
+    // API 常在 apps/api 下启动；向上找带 artifacts 或 package.json 的根。
+    let dir = process.cwd();
+    for (let i = 0; i < 6; i += 1) {
+      const candidate = join(dir, "artifacts", "edge-runtime-win.zip");
+      if (existsSync(candidate)) return candidate;
+      const parent = join(dir, "..");
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return join(process.cwd(), "artifacts", "edge-runtime-win.zip");
+  }
+
+  requireEdgeRuntimeZipPath(): string {
+    const path = this.resolveEdgeRuntimeZipPath();
+    if (!existsSync(path)) {
+      throw new ApiException(
+        HttpStatus.NOT_FOUND,
+        "edge_kit_missing",
+        "边端安装包尚未生成。请运维执行 pnpm edge:pack，或配置 EDGE_RUNTIME_ZIP。",
+      );
+    }
+    return path;
   }
 
   async list(actor: AuthUser) {

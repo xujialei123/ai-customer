@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { webhookTail } from "@aic/contracts";
-import type { AuthUser } from "../identity/auth.service";
 import { PrismaService } from "../common/prisma.service";
+import type { AuthUser } from "../common/request-context";
 import { retryWecomFailures } from "./enqueue";
 import { AppEnv } from "../config/env";
 

@@ -5,20 +5,22 @@
         <h2>边端</h2>
         <p class="desc">生产只使用一台客服电脑跑边端。关掉后约 30 秒变离线。本页不发送消息，也不保存平台密码。</p>
       </div>
+      <el-button v-if="canRead" type="primary" :loading="downloading" @click="downloadKit">下载边端安装包</el-button>
     </div>
 
     <section class="page-card">
       <h3 class="section-title">客服机怎么开（尽量少敲命令）</h3>
       <ol class="guide-list">
-        <li>运维先把仓库放到客服机（如 <code>D:\aicustomer</code>），装好 Node 22，执行过一次 <code>pnpm install</code>。</li>
-        <li>在本页对「本机边端」点 <strong>签发令牌</strong>，复制注册令牌（只显示一次）。</li>
-        <li>客服机打开文件夹 <code>edge-kit</code>：第一次双击 <strong>首次配置.bat</strong>，填云端地址（如本站）和令牌。</li>
+        <li>本机先装好 <strong>Node.js 22+</strong>（执行一次 <code>corepack enable</code>）和 <strong>Chrome</strong>。</li>
+        <li>在本页点 <strong>下载边端安装包</strong>，解压到固定目录（如 <code>D:\aic-edge</code>）。</li>
+        <li>对「本机边端」点 <strong>签发令牌</strong>，复制注册令牌（只显示一次）。</li>
+        <li>解压目录里双击 <strong>首次配置.bat</strong>：填云端地址（本站）和令牌；首次会自动装依赖。</li>
         <li>以后每天双击 <strong>启动边端.bat</strong>；卡住或改完配置可双击 <strong>重启边端.bat</strong>。</li>
         <li>Chrome 里保持经营宝/来客已登录。</li>
       </ol>
       <p class="hint">
         边端必须在能打开平台客服页的那台 Windows 上跑，不能在纯网页里远程启动。
-        同一时间只能一台在线。详见仓库 <code>edge-kit/说明.txt</code>。
+        同一时间只能一台在线。安装包不含令牌和密码；详见包内 <code>说明.txt</code>。
       </p>
     </section>
 
@@ -56,8 +58,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { ElMessageBox } from "element-plus";
-import { api } from "../api";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { accessToken, api } from "../api";
 import { useSession } from "../session";
 
 interface WorkerRow {
@@ -74,18 +76,54 @@ interface WorkerRow {
 }
 
 const session = useSession();
+const canRead = computed(() => session.permissions.includes("rpa.read"));
 const canWrite = computed(() => session.permissions.includes("rpa.write"));
 const rows = ref<WorkerRow[]>([]);
+const downloading = ref(false);
 let timer = 0;
 
 async function load(): Promise<void> {
   rows.value = (await api<{ items: WorkerRow[] }>("/api/v1/rpa/workers")).items;
 }
 
+async function downloadKit(): Promise<void> {
+  if (downloading.value) return;
+  downloading.value = true;
+  try {
+    const response = await fetch("/api/v1/rpa/edge-kit", {
+      headers: { authorization: `Bearer ${accessToken()}` },
+    });
+    if (!response.ok) {
+      let message = `下载失败（HTTP ${response.status}）`;
+      try {
+        const body = (await response.json()) as { error?: { message?: string } };
+        if (body.error?.message) message = body.error.message;
+      } catch {
+        // 非 JSON 错误体
+      }
+      throw new Error(message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "aic-edge-win.zip";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    ElMessage.success("已开始下载边端安装包");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "下载失败");
+  } finally {
+    downloading.value = false;
+  }
+}
+
 async function issue(id: string): Promise<void> {
   const result = await api<{ registration_token: string }>(`/api/v1/rpa/workers/${id}/enrollment`, { method: "POST" });
   await ElMessageBox.alert(
-    `注册令牌只显示这一次：\n\n${result.registration_token}\n\n请到客服机双击 edge-kit\\首次配置.bat，粘贴此令牌。不要发到群里、不要写入仓库。`,
+    `注册令牌只显示这一次：\n\n${result.registration_token}\n\n请到客服机解压目录双击「首次配置.bat」，粘贴此令牌。不要发到群里、不要写入仓库。`,
     "边端注册令牌",
   );
 }
@@ -111,6 +149,13 @@ onUnmounted(() => window.clearInterval(timer));
 </script>
 
 <style scoped>
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
 .section-title {
   margin: 0 0 10px;
   font-size: 15px;
@@ -143,4 +188,3 @@ onUnmounted(() => window.clearInterval(timer));
   line-height: 1.55;
 }
 </style>
-

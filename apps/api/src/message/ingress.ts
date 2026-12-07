@@ -67,8 +67,10 @@ async function acceptOne(
   item: IngressItem,
   traceId?: string,
 ): Promise<IngressResult> {
-  let pendingNotice: { taskId: string; conversationId: string; reason: string; nickname: string; summary: string } | null = null;
-  const result = await db.$transaction(async (tx) => {
+  type PendingNotice = { taskId: string; conversationId: string; reason: string; nickname: string; summary: string };
+  // 嵌套回调里赋值时，用 holder 避免 TS 把外层变量收成 never。
+  const noticeHolder: { current: PendingNotice | null } = { current: null };
+  const result = await db.$transaction(async (tx): Promise<IngressResult> => {
     if (item.platformMessageId) {
       const existing = await tx.message.findFirst({
         where: { platformAccountId: account.id, platformMessageId: item.platformMessageId },
@@ -213,7 +215,7 @@ async function acceptOne(
     if (needsHuman) {
       const taskId = await ensureTakeover(tx, conversation.id, message.id, takeoverReason(item, identity.customerStatus));
       if (taskId) {
-        pendingNotice = {
+        noticeHolder.current = {
           taskId,
           conversationId: conversation.id,
           reason: noticeReason(takeoverReason(item, identity.customerStatus)),
@@ -222,10 +224,10 @@ async function acceptOne(
         };
       }
     }
-    return { clientItemId: item.clientItemId, outcome: "accepted" as const, messageId: message.id, conversationId: conversation.id };
+    return { clientItemId: item.clientItemId, outcome: "accepted", messageId: message.id, conversationId: conversation.id };
   });
-  if (pendingNotice) {
-    const notice = pendingNotice;
+  const notice = noticeHolder.current;
+  if (notice) {
     await enqueueWecomNotice(db, {
       brandId: account.brandId,
       conversationId: notice.conversationId,

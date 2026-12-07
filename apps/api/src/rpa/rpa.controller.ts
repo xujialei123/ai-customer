@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Headers, Inject, Param, Post, Req } from "@nestjs/common";
+import { createReadStream, statSync } from "node:fs";
+import { Body, Controller, Get, Headers, Inject, Param, Post, Req, StreamableFile } from "@nestjs/common";
 import type { Request } from "express";
 import { z } from "zod";
 import { Public, RequirePermissions } from "../identity/guards";
@@ -72,6 +73,20 @@ export class RpaController {
   @RequirePermissions("rpa.write")
   disable(@Param("id") id: string, @Req() request: Request) {
     return this.rpa.disable(request.user!, id, request.ip);
+  }
+
+  /** 管理端下载边端便携安装包（需登录）。 */
+  @Get("rpa/edge-kit")
+  @RequirePermissions("rpa.read")
+  downloadEdgeKit() {
+    const path = this.rpa.requireEdgeRuntimeZipPath();
+    const size = statSync(path).size;
+    const stream = createReadStream(path);
+    return new StreamableFile(stream, {
+      type: "application/zip",
+      disposition: `attachment; filename="aic-edge-win.zip"`,
+      length: size,
+    });
   }
 
   @Post("rpa/workers/register")
