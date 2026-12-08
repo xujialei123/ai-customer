@@ -212,8 +212,10 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     id: "deepseek",
     label: "DeepSeek（深度求索）",
     name: "DeepSeek",
-    base_url: "https://api.deepseek.com/v1",
-    chat_models: ["deepseek-chat", "deepseek-reasoner"],
+    // 官方 OpenAI 兼容基址；带 /v1 一般也可，与文档一致优先不带
+    base_url: "https://api.deepseek.com",
+    // 见 https://api-docs.deepseek.com/zh-cn/ ：deepseek-flash / deepseek-v4-pro
+    chat_models: ["deepseek-flash", "deepseek-v4-pro"],
     embedding_models: [],
   },
   {
