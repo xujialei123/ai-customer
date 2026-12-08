@@ -92,6 +92,35 @@ test("白名单外的待回复不点开，冷却没到也不点", () => {
     lastOpenAt: 0,
     cooldownMs: 60_000,
   }), "AXw710416874");
+  // 同一白名单昵称：一条待回复 + 一条历史，仍应点开（经营宝常见拆行）
+  assert.equal(nextMeituanOpen({
+    rows: [
+      { name: "AXw710416874", unread: 1, pendingReply: true },
+      { name: "QdN473687011", unread: 0, pendingReply: false },
+      { name: "AXw710416874", unread: 0, pendingReply: false },
+    ],
+    openCustomer: "QdN473687011",
+    audience: "whitelist",
+    names: ["AXw710416874", "QdN473687011"],
+    now: 70_000,
+    lastOpenAt: 0,
+    cooldownMs: 60_000,
+  }), "AXw710416874");
+  // 两条同名都待回复才因撞名跳过
+  const dupPending = decideMeituanOpen({
+    rows: [
+      { name: "AXw710416874", unread: 1, pendingReply: true },
+      { name: "AXw710416874", unread: 1, pendingReply: true },
+    ],
+    openCustomer: "",
+    audience: "whitelist",
+    names: ["AXw710416874"],
+    now: 70_000,
+    lastOpenAt: 0,
+    cooldownMs: 60_000,
+  });
+  assert.equal(dupPending.open, null);
+  assert.match(dupPending.reason, /撞名/);
   const skipped = decideMeituanOpen({
     rows: [{ name: "路人甲", unread: 2, pendingReply: true }],
     openCustomer: "",

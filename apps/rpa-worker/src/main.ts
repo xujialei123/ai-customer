@@ -110,7 +110,8 @@ let cloud: CloudView = {
 let recordingBusy = false;
 let lastProbePackId = "";
 const seenMessageIds = new Set<string>();
-const meituanOpenCooldownMs = positiveInt(process.env.EDGE_MEITUAN_OPEN_MS, 60_000);
+/** 有其他待回复时切到下一位的最短间隔；默认 8 秒，够读气泡入库，不再卡 1 分钟。 */
+const meituanOpenCooldownMs = positiveInt(process.env.EDGE_MEITUAN_OPEN_MS, 8_000);
 const recordedOpenCooldownMs = positiveInt(process.env.EDGE_RECORDED_OPEN_MS, 60_000);
 
 const session = new ChromeSession();
@@ -392,7 +393,7 @@ async function show(platform: "meituan" | "douyin", opened: OpenPage): Promise<v
 }
 
 /**
- * 读当前打开的美团会话。白名单里另有待回复时，最多每分钟点开一位，点的是会话行，不是发送。
+ * 读当前打开的美团会话。另有待回复时尽快切到下一位（默认约 8 秒间隔），点的是会话行；发送走出站任务。
  * 云端还没告诉范围时不点，避免把名单外的顾客点开。
  */
 async function collectMeituan(

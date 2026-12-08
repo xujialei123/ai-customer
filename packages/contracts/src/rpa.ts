@@ -127,25 +127,26 @@ export function listNeedsAttention(rows: ListedSession[]): boolean {
 }
 
 /**
- * 白名单模式下：只有「会点开的」未读才算占住平台（唯一昵称且在名单内）。
+ * 白名单模式下：只有「会点开的」未读才算占住平台（待处理昵称唯一且在名单内）。
  * 否则名单外未读会永远占住美团，抖音标签再也切不过去。
+ * 撞名只看待处理行：同一顾客活跃+历史两行时，只要待回复只有一条仍算占平台。
  */
 export function listNeedsAttentionScoped(
   rows: ListedSession[],
   input: { audience: "all" | "whitelist"; names: string[] },
 ): boolean {
   if (input.audience === "all") return listNeedsAttention(rows);
-  const counts = new Map<string, number>();
+  const pendingCounts = new Map<string, number>();
   for (const row of rows) {
     const name = row.name.trim();
-    if (!name) continue;
-    counts.set(name, (counts.get(name) ?? 0) + 1);
+    if (!name || (row.unread <= 0 && !row.pendingReply)) continue;
+    pendingCounts.set(name, (pendingCounts.get(name) ?? 0) + 1);
   }
   return rows.some((row) => {
     const name = row.name.trim();
     if (!name) return false;
     if (row.unread <= 0 && !row.pendingReply) return false;
-    if ((counts.get(name) ?? 0) > 1) return false;
+    if ((pendingCounts.get(name) ?? 0) > 1) return false;
     return replyNameListed(input.names, name);
   });
 }

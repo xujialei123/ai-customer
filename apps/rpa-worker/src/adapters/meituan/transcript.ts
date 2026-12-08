@@ -49,9 +49,9 @@ export type MeituanOpenSkip =
   | { open: null; reason: string; pending: string[] };
 
 /**
- * 当前屏要不要点开下一位。
- * 同名只跳过「撞名的那几个」，不因别人同名就整屏都不点。
- * 冷却没到也不点，避免每轮都把正在看的会话抢走。
+ * 当前屏要不要点开下一位：有待回复且不是当前会话就切过去。
+ * 同名只跳过「多条待处理撞名」；活跃+历史拆行仍可点。
+ * 冷却只挡连点过快，有其他待回复时应尽快切。
  */
 export function nextMeituanOpen(input: {
   rows: { name: string; unread: number; pendingReply: boolean }[];
@@ -78,18 +78,17 @@ export function decideMeituanOpen(input: {
   const pending = input.rows
     .filter((row) => row.name.trim() && (row.unread > 0 || row.pendingReply))
     .map((row) => row.name.trim());
-  if (input.now - input.lastOpenAt < input.cooldownMs) {
-    return { open: null, reason: `冷却中还剩约 ${Math.ceil((input.cooldownMs - (input.now - input.lastOpenAt)) / 1000)} 秒`, pending };
-  }
-  const counts = new Map<string, number>();
+  // 只统计「待处理」同名。经营宝常把同一顾客拆成活跃+历史两行，旧逻辑按整表撞名会永远不点白名单。
+  const pendingCounts = new Map<string, number>();
   for (const row of input.rows) {
     const name = row.name.trim();
-    if (!name) continue;
-    counts.set(name, (counts.get(name) ?? 0) + 1);
+    if (!name || (row.unread <= 0 && !row.pendingReply)) continue;
+    pendingCounts.set(name, (pendingCounts.get(name) ?? 0) + 1);
   }
   let blockedDuplicate = false;
   let blockedWhitelist = false;
   let blockedCurrent = false;
+  let nextName: string | null = null;
   for (const row of input.rows) {
     const name = row.name.trim();
     if (!name) continue;
@@ -98,7 +97,7 @@ export function decideMeituanOpen(input: {
       blockedCurrent = true;
       continue;
     }
-    if ((counts.get(name) ?? 0) > 1) {
+    if ((pendingCounts.get(name) ?? 0) > 1) {
       blockedDuplicate = true;
       continue;
     }
@@ -106,8 +105,18 @@ export function decideMeituanOpen(input: {
       blockedWhitelist = true;
       continue;
     }
-    return { open: name, pending };
+    nextName = name;
+    break;
   }
+  // 有可切的下一位才看冷却；当前会话自己待回复不占用「切人」冷却。
+  if (nextName && input.now - input.lastOpenAt < input.cooldownMs) {
+    return {
+      open: null,
+      reason: `冷却中还剩约 ${Math.ceil((input.cooldownMs - (input.now - input.lastOpenAt)) / 1000)} 秒，下一位 ${nextName}`,
+      pending,
+    };
+  }
+  if (nextName) return { open: nextName, pending };
   if (blockedCurrent && pending.every((name) => name === input.openCustomer)) {
     return { open: null, reason: `当前已在 ${input.openCustomer || "该会话"}，无需再点`, pending };
   }
