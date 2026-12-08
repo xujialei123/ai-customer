@@ -235,7 +235,14 @@ export class MessageService {
       where: { id: conversationId },
       select: { brandId: true, serviceMode: true, lifecycle: true },
     });
-    if (!conversation || conversation.lifecycle !== "open" || conversation.serviceMode !== "ai") return;
+    // pending_human 仍走建议/自动发送（只是待人工接管，未 claim 前不哑巴）。
+    if (
+      !conversation ||
+      conversation.lifecycle !== "open" ||
+      (conversation.serviceMode !== "ai" && conversation.serviceMode !== "pending_human")
+    ) {
+      return;
+    }
     const actor: AuthUser = {
       id: "00000000-0000-0000-0000-000000000001",
       brandId: conversation.brandId,
@@ -288,7 +295,10 @@ export class MessageService {
     let plannerFailed = false;
     let intentOverride: "chitchat" | "consultation" | null = null;
 
-    if (message?.contentText && conversation.serviceMode === "ai") {
+    if (
+      message?.contentText &&
+      (conversation.serviceMode === "ai" || conversation.serviceMode === "pending_human")
+    ) {
       const customerText = message.contentText;
       const regexLookup = extractOrderLookup(customerText);
       let planner: PlannerResult | null = null;
@@ -551,12 +561,13 @@ export class MessageService {
         },
       });
     }
-    // 知识不足类：先对客告知「确认后回复」，再转人工推企微。
-    // 必须先发（仍要求会话为 ai），再建 pending_human，否则白名单发送会被拦住。
+    // 知识不足类：仅在仍是 ai 时先对客发「确认后回复」，再建 pending_human。
+    // 已待接管时不再重复发确认话术，只确保接管单还在。
     const speakThenHandover =
       plan.status === "handover" &&
       (plan.reason === "knowledge_miss" || plan.reason === "knowledge_insufficient") &&
-      Boolean(plan.suggestionText);
+      Boolean(plan.suggestionText) &&
+      conversation.serviceMode === "ai";
     if (message && plan.status === "suggestion" && plan.suggestionText) {
       await this.enqueueWhitelistAutoSend({
         brandId: conversation.brandId,

@@ -16,6 +16,22 @@ const base = {
 };
 
 test("意图：闲聊/问候 vs 咨询 vs 要人工", () => {
+  assert.equal(
+    planCustomerTurn({
+      serviceMode: "pending_human",
+      customerText: "在吗",
+      modelConfigured: false,
+    }).reason,
+    "greeting",
+  );
+  assert.equal(
+    planCustomerTurn({
+      serviceMode: "pending_human",
+      customerText: "能不能上门取？",
+      modelConfigured: false,
+    }).reason,
+    "knowledge_miss",
+  );
   assert.equal(classifyCustomerIntent("你好"), "chitchat");
   assert.equal(classifyCustomerIntent("哈喽"), "chitchat");
   assert.equal(classifyCustomerIntent("干嘛呢"), "chitchat");

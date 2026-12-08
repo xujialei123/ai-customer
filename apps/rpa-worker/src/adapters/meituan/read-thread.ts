@@ -72,13 +72,15 @@ function clickSessionName(name: string): boolean {
     const className = String(element.className || "");
     return /sessionItem_[A-Za-z0-9_-]+/.test(className) && !/sessionItemWrapper/.test(className);
   });
-  // 与列表解析一致：优先昵称节点，否则用行内第一行，避免读到了名字却点不中。
-  const hit = items.find((element) => {
+  // 与列表解析一致：优先昵称节点。同名多行时优先点「待回复」那一行（经营宝常拆活跃+历史）。
+  const matches = items.filter((element) => {
     const nickname = (element.querySelector("[class*='sessionNickname_'], [class*='Nickname']")?.textContent || "").trim();
     const lines = (element.textContent || "").split(/\n/).map((line) => line.trim()).filter(Boolean);
     const label = nickname || lines[0] || "";
     return label === target;
   });
+  const hit =
+    matches.find((element) => /待回复|未回复|超时未回|等待回复/.test(element.textContent || "")) || matches[0];
   if (!hit) return false;
   (hit as HTMLElement).click();
   return true;

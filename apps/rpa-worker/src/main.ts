@@ -90,6 +90,8 @@ const profileDir = chromeProfileDir();
 let lastDouyinEntryAt = 0;
 let lastMeituanOpenAt = 0;
 let lastDouyinOpenAt = 0;
+/** 刚发送成功的昵称：经营宝角标常滞后，短时间内不把该会话再当成「未处理」占平台。 */
+const recentlySentUntil = new Map<string, number>();
 const lastRecordedOpenAt = new Map<string, number>();
 let tokenWarned = false;
 let meituanAccountWarned = false;
@@ -224,10 +226,11 @@ async function inspectOnce(now: number): Promise<Round> {
   }
 
   const audienceScope = { audience: cloud.audience, names: cloud.names };
+  const meituanRowsForBusy = softenRecentlySent(meituanRows, now);
   const meituanBusy =
     meituan === "ready"
     && meituanListReady
-    && listNeedsAttentionScoped(meituanRows, audienceScope);
+    && listNeedsAttentionScoped(meituanRowsForBusy, audienceScope);
 
   // 先读抖音列表再排班：有未读时冷却必须让路，否则会一直停在「冷却中」切不过去。
   let douyinRows: { name: string; unread: number; pendingReply: boolean }[] = [];
@@ -266,7 +269,7 @@ async function inspectOnce(now: number): Promise<Round> {
 
   let meituanUploads: IngressDraft[] = [];
   if (meituanListReady && meituanPage) {
-    const read = await collectMeituan(meituanPage.page, meituanRows, now);
+    const read = await collectMeituan(meituanPage.page, meituanRowsForBusy, now);
     meituanUploads = read.uploads;
     if (read.opened) log.info(`打开美团会话 ${read.opened}，只读气泡，不发送`);
   }
@@ -596,6 +599,22 @@ function noteUnknownHosts(hosts: string[]): void {
   }
 }
 
+/** 发送成功后短时忽略该昵称的待回复角标，避免角标未消一直占着美团。 */
+function softenRecentlySent(
+  rows: { name: string; unread: number; pendingReply: boolean }[],
+  now: number,
+): { name: string; unread: number; pendingReply: boolean }[] {
+  for (const [name, until] of recentlySentUntil) {
+    if (until <= now) recentlySentUntil.delete(name);
+  }
+  if (recentlySentUntil.size === 0) return rows;
+  return rows.map((row) => {
+    const until = recentlySentUntil.get(row.name.trim());
+    if (!until || until <= now) return row;
+    return { ...row, unread: 0, pendingReply: false };
+  });
+}
+
 /** 把列表规模写进巡检原因，方便在日志里看出有没有读到会话。 */
 function counts(label: string, rows: { unread: number; pendingReply: boolean }[]): string {
   const unread = rows.filter((row) => row.unread > 0).length;
@@ -780,6 +799,9 @@ async function processOutboundSends(): Promise<void> {
         errorCode: sent.bubbleSeen ? undefined : "bubble_missing",
       });
       log.info(`美团发送 ${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
+      if (sent.result === "sent" || sent.bubbleSeen) {
+        recentlySentUntil.set(nickname, Date.now() + 90_000);
+      }
       continue;
     }
     const pack = cloud.recordedPacks.find((item) => item.platform_code === platform) as RecordedPackView | undefined;

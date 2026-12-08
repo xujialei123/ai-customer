@@ -96,7 +96,7 @@ export function planCustomerTurn(input: {
    */
   intentOverride?: CustomerIntent | null;
 }): TurnPlan {
-  if (input.serviceMode !== "ai") {
+  if (input.serviceMode !== "ai" && input.serviceMode !== "pending_human") {
     return { status: "skipped", reason: "not_ai", suggestionText: null };
   }
   const text = input.customerText.trim();
@@ -104,6 +104,7 @@ export function planCustomerTurn(input: {
 
   const words = input.handoverWords ?? DEFAULT_HANDOVER_WORDS;
   const classified = classifyCustomerIntent(text, words);
+  // pending_human 仍可答（自动发送开着时继续出站）；人工已 claim 的 human 模式才整段跳过。
   const intent =
     classified === "handover"
       ? "handover"

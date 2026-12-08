@@ -349,7 +349,14 @@ export async function createAiAutoReply(
     where: { id: input.conversationId, brandId: input.brandId },
     include: { account: { include: { platform: true } }, identity: true },
   });
-  if (!current || current.lifecycle !== "open" || current.serviceMode !== "ai") return null;
+  // pending_human：待人工接管但未 claim 前仍可自动发，避免入库后哑巴。
+  if (
+    !current ||
+    current.lifecycle !== "open" ||
+    (current.serviceMode !== "ai" && current.serviceMode !== "pending_human")
+  ) {
+    return null;
+  }
   const now = new Date();
   const idempotencyKey = `ai-auto:${input.triggerMessageId}`;
   const prior = await db.message.findFirst({ where: { idempotencyKey } });
