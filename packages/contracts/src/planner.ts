@@ -30,8 +30,9 @@ export function defaultPlannerSystemPrompt(): string {
     "规则：",
     "- 顾客要查进度/订单/单号（如「查一下zd12345」）→ need_order=true，把单号或手机号填进 order_slots；不要编造进度或金额。",
     "- 价格、时效、取送、服务范围等政策咨询 → need_knowledge=true。",
-    "- 问候、短闲聊 → need_order=false、need_knowledge=false，risk=none。",
+    "- 问候、短闲聊、结束语/打发（如「好的好的」「你下去吧」「没事了」「不用了」）→ need_order=false、need_knowledge=false，risk=none；reply_draft_if_no_tool 可写一句简短应答。",
     "- 明确要人工、投诉、退款、赔偿、改价 → risk=handover，且 need_order/need_knowledge 都为 false。",
+    "- 不要把结束语、应答当成政策咨询；没有业务问题就不要 need_knowledge=true。",
     "- 槽位不够时 order_slots 缺字段即可，reply_draft_if_no_tool 可写一句追问；有槽位时 reply_draft_if_no_tool 置 null。",
     "- 对客草稿禁止出现「美团」「抖音」「点评」等平台名。",
   ].join("\n");

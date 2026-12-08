@@ -23,6 +23,12 @@ const GREETING = /^(在吗|你好|您好|在的|嗨|哈喽|嗨喽|hello|hi)[？?
 /** 短闲聊：催促、语气词、跟骂、应答，不当咨询。 */
 const CHITCHAT =
   /^(干嘛呢|干啥呢|干嘛|做什么|在干嘛|人呢|呢|啊|哦|噢|嗯+|额+|呃+|哈哈+|呵呵+|嘿+|诶|唉|无语了?|服了|好吧|好的|好|行|嗯嗯|哦哦|知道了|收到|谢谢|谢谢你|拜拜|再见|？+|\?+|。+|！+|!+)$/i;
+/**
+ * 结束语 / 打发客服：常见口语，不是业务咨询。
+ * 例：「好的好的你下去吧」「没事了」「不用了谢谢」。
+ */
+const CLOSING =
+  /(你下去吧|下去吧|没事了|不用了|可以了|就这样|先这样|好的好的|行了行了|知道啦|没问题了|谢谢了|好的谢谢|不用谢谢|先不聊了|先挂了|没事谢谢)/;
 const EXPLICIT_HUMAN = /转人工|人工客服|找人工|真人|不要机器人|别用自动回复/;
 const MODEL_CANT = /我需要向人工同事确认后回复您|向人工同事确认|无法从(?:已发布)?知识/;
 const CUSTOMER_CONFIRM =
@@ -45,6 +51,15 @@ export function classifyCustomerIntent(
   if (!trimmed) return "chitchat";
   if (handoverWordsMatch(trimmed, handoverWords) || EXPLICIT_HUMAN.test(trimmed)) return "handover";
   if (GREETING.test(trimmed) || CHITCHAT.test(trimmed)) return "chitchat";
+  // 结束语优先于「够长就算咨询」：避免「好的好的你下去吧」被硬转人工。
+  if (
+    CLOSING.test(trimmed) &&
+    !PRICE_ASK.test(trimmed) &&
+    !SLA_ASK.test(trimmed) &&
+    !SERVICE_ASK.test(trimmed)
+  ) {
+    return "chitchat";
+  }
   // 很短且不含业务词：多半是语气/跟聊，不当咨询硬转人工。
   if ([...trimmed].length <= 6 && !PRICE_ASK.test(trimmed) && !SLA_ASK.test(trimmed) && !SERVICE_ASK.test(trimmed)) {
     return "chitchat";
@@ -75,6 +90,11 @@ export function planCustomerTurn(input: {
   hasStructuredSla?: boolean;
   /** 不传就用内置词表。调用方应传入已发布版本，草稿不能传进来。 */
   handoverWords?: string[];
+  /**
+   * 规划模型已判定的意图。闲聊时优先采用，避免正则把结束语当成咨询后 knowledge_miss。
+   * 明确 handover 仍以词表/红线为准，不能被规划器压过。
+   */
+  intentOverride?: CustomerIntent | null;
 }): TurnPlan {
   if (input.serviceMode !== "ai") {
     return { status: "skipped", reason: "not_ai", suggestionText: null };
@@ -83,7 +103,13 @@ export function planCustomerTurn(input: {
   if (!text) return { status: "skipped", reason: "empty", suggestionText: null };
 
   const words = input.handoverWords ?? DEFAULT_HANDOVER_WORDS;
-  const intent = classifyCustomerIntent(text, words);
+  const classified = classifyCustomerIntent(text, words);
+  const intent =
+    classified === "handover"
+      ? "handover"
+      : input.intentOverride === "chitchat" || input.intentOverride === "consultation"
+        ? input.intentOverride
+        : classified;
   const hasKnowledge = Boolean(input.hasKnowledgeEvidence);
 
   if (intent === "handover") {
@@ -98,21 +124,25 @@ export function planCustomerTurn(input: {
     if (GREETING.test(text)) {
       return { status: "suggestion", reason: "greeting", suggestionText: "在的，请问有什么可以帮您？" };
     }
-    // 闲聊：有模型用模型；没有就固定短回。但模型若自认要人工确认，仍转人工（并对客可发这句）。
+    // 闲聊/结束语：有模型用模型；模型误说「转人工确认」时仍短回，不建接管。
     if (input.modelConfigured && input.modelReply?.trim()) {
       const reply = scrubPlatformNames(input.modelReply).trim();
       if (MODEL_CANT.test(reply)) {
         return {
-          status: "handover",
-          reason: "knowledge_insufficient",
-          suggestionText: reply || CUSTOMER_CONFIRM,
+          status: "suggestion",
+          reason: "chitchat",
+          suggestionText: CLOSING.test(text) ? "好的，有需要再找我。" : "在的，您说，我听着呢。",
         };
       }
       if (reply && reply.length <= 500 && !/退款|赔偿|补偿|改价/.test(reply)) {
         return { status: "suggestion", reason: "chitchat", suggestionText: reply };
       }
     }
-    return { status: "suggestion", reason: "chitchat", suggestionText: "在的，您说，我听着呢。" };
+    return {
+      status: "suggestion",
+      reason: "chitchat",
+      suggestionText: CLOSING.test(text) ? "好的，有需要再找我。" : "在的，您说，我听着呢。",
+    };
   }
 
   // —— 以下是咨询 ——

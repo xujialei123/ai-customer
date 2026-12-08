@@ -14,9 +14,10 @@
         <li>本机先装好 <strong>Node.js 22+</strong>（执行一次 <code>corepack enable</code>）和 <strong>Chrome</strong>。</li>
         <li>在本页点 <strong>下载边端安装包</strong>，解压到固定目录（如 <code>D:\aic-edge</code>）。</li>
         <li>对「本机边端」点 <strong>签发令牌</strong>，复制注册令牌（只显示一次）。</li>
-        <li>解压目录里双击 <strong>首次配置.bat</strong>：填云端地址（本站）和令牌；首次会自动装依赖。</li>
-        <li>以后每天双击 <strong>启动边端.bat</strong>；卡住或改完配置可双击 <strong>重启边端.bat</strong>。</li>
+        <li>解压目录双击 <strong>1-setup.bat</strong>（或「首次配置.bat」）：填云端地址（本站）和令牌；首次会自动装依赖。</li>
+        <li>以后每天双击 <strong>2-start.bat</strong>；卡住用 <strong>4-restart.bat</strong>；只关边端用 <strong>3-stop.bat</strong>。</li>
         <li>Chrome 里保持经营宝/来客已登录。</li>
+        <li>完整管理员说明见侧栏 <router-link to="/guide">使用引导</router-link>。</li>
       </ol>
       <p class="hint">
         边端必须在能打开平台客服页的那台 Windows 上跑，不能在纯网页里远程启动。

@@ -13,6 +13,7 @@ test("规划提示要求 JSON 与查单槽位", () => {
   assert.match(prompt, /need_order/);
   assert.match(prompt, /order_slots/);
   assert.match(prompt, /只输出一个 JSON/);
+  assert.match(prompt, /结束语/);
 });
 
 test("解析规划 JSON，含代码块包裹", () => {

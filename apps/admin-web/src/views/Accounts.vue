@@ -7,6 +7,30 @@
       </div>
       <el-button v-if="canWrite" type="primary" @click="open = true">登记</el-button>
     </div>
+
+    <section class="page-card guide">
+      <div class="guide-head">
+        <h3 class="section-title">操作引导</h3>
+        <el-button link type="primary" @click="guideOpen = !guideOpen">
+          {{ guideOpen ? "收起" : "展开" }}
+        </el-button>
+      </div>
+      <ol v-show="guideOpen" class="guide-steps">
+        <li>
+          <strong>登记</strong>
+          <span>选平台 → 显示名写本系统好认的名字（如「美团经营宝-测试」）→ 平台标识填唯一备注（如 <code>meituan-test</code>），不是密码、不是边端令牌。</span>
+        </li>
+        <li>
+          <strong>启用</strong>
+          <span>保存后状态为暂停。本机 Chrome 已登录对应经营宝/来客后，点「启用」，边端才能续租约并入库。</span>
+        </li>
+        <li>
+          <strong>接着做什么</strong>
+          <span>到「边端」下载安装包并签发令牌；到「自动回复」配白名单。完整顺序见 <router-link to="/guide">使用引导</router-link>。</span>
+        </li>
+      </ol>
+    </section>
+
     <section class="page-card">
     <el-table :data="rows" empty-text="没有记录">
       <el-table-column prop="platform_name" label="平台" width="100" />
@@ -91,6 +115,7 @@ const canRecover = computed(() => session.permissions.includes("rpa.account.reco
 const rows = ref<Record<string, string | null>[]>([]);
 const platforms = ref<{ code: string; name: string; source: string }[]>([]);
 const open = ref(false);
+const guideOpen = ref(true);
 const form = reactive({ platform_code: "meituan", name: "", external_account: "" });
 
 async function load(): Promise<void> {
@@ -200,5 +225,34 @@ onMounted(load);
   color: #667085;
   font-size: 12px;
   line-height: 1.4;
+}
+.guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.guide-steps {
+  margin: 0;
+  padding-left: 1.25rem;
+  color: #344054;
+  line-height: 1.55;
+}
+.guide-steps li {
+  margin: 0.65rem 0;
+}
+.guide-steps li strong {
+  display: block;
+  margin-bottom: 0.15rem;
+  color: #101828;
+}
+.guide-steps li span {
+  font-size: 13px;
+}
+.guide-steps code {
+  font-size: 12px;
+  padding: 0 4px;
+  background: #f2f4f7;
+  border-radius: 4px;
 }
 </style>

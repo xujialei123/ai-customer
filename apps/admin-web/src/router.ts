@@ -11,6 +11,7 @@ export const router = createRouter({
       children: [
         { path: "", redirect: "/dashboard" },
         { path: "dashboard", meta: { permission: "report.read" }, component: () => import("./views/Dashboard.vue") },
+        { path: "guide", meta: { permission: "config.read" }, component: () => import("./views/Guide.vue") },
         { path: "workspace", meta: { permission: "conversation.read" }, component: () => import("./views/Workspace.vue") },
         { path: "takeovers", meta: { permission: "conversation.read" }, component: () => import("./views/Takeovers.vue") },
         { path: "conversations", meta: { permission: "conversation.read" }, component: () => import("./views/Conversations.vue") },

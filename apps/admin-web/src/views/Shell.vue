@@ -72,6 +72,10 @@ const menuOpen = ref(false);
 
 const groups: MenuGroup[] = [
   {
+    title: "入门",
+    items: [{ path: "/guide", label: "使用引导", permission: "config.read" }],
+  },
+  {
     title: "接待",
     items: [
       { path: "/dashboard", label: "今日看板", permission: "report.read" },

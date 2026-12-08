@@ -6,6 +6,30 @@
         <p class="desc">白名单昵称进入 AI。名单外不入库、不回复。平台自动点发送仅在下方开关开启且范围为白名单时生效。</p>
       </div>
     </div>
+
+    <section class="page-card guide">
+      <div class="guide-head">
+        <h3 class="section-title">操作引导</h3>
+        <el-button link type="primary" @click="guideOpen = !guideOpen">
+          {{ guideOpen ? "收起" : "展开" }}
+        </el-button>
+      </div>
+      <ol v-show="guideOpen" class="guide-steps">
+        <li>
+          <strong>先用白名单自测</strong>
+          <span>选「仅白名单」，昵称与经营宝/来客列表一致（一行一个）。名单外顾客不入库、不回复、不转人工。</span>
+        </li>
+        <li>
+          <strong>平台自动发送</strong>
+          <span>仅白名单时可开。开启后 AI 建议可生成发送任务，由边端在平台点发送。「全部客户」时开关无效。</span>
+        </li>
+        <li>
+          <strong>和知识 / 闲聊的关系</strong>
+          <span>业务咨询靠已发布知识库；没命中才转人工。闲聊、结束语（如「好的好的你下去吧」）短回，不建接管。完整步骤见 <router-link to="/guide">使用引导</router-link>。</span>
+        </li>
+      </ol>
+    </section>
+
     <section class="page-card">
       <el-radio-group v-model="audience" @change="onAudienceChange">
         <el-radio value="whitelist">仅白名单</el-radio>
@@ -52,6 +76,7 @@ const canWrite = computed(() => session.permissions.includes("config.write"));
 const audience = ref<"all" | "whitelist">("whitelist");
 const namesText = ref("");
 const autoSendEnabled = ref(false);
+const guideOpen = ref(true);
 
 function onAudienceChange(value: string | number | boolean | undefined): void {
   if (value !== "whitelist") autoSendEnabled.value = false;
@@ -100,4 +125,23 @@ onMounted(() => {
 .names { display: block; max-width: 480px; margin: 16px 0; }
 .auto-send { margin: 0 0 16px; max-width: 520px; }
 .hint { margin: 8px 0 0; color: var(--el-text-color-secondary); font-size: 13px; line-height: 1.5; }
+.guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.guide-steps {
+  margin: 0;
+  padding-left: 1.25rem;
+  color: #344054;
+  line-height: 1.55;
+}
+.guide-steps li { margin: 0.65rem 0; }
+.guide-steps li strong {
+  display: block;
+  margin-bottom: 0.15rem;
+  color: #101828;
+}
+.guide-steps li span { font-size: 13px; }
 </style>

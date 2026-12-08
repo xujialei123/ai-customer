@@ -21,6 +21,9 @@ test("意图：闲聊/问候 vs 咨询 vs 要人工", () => {
   assert.equal(classifyCustomerIntent("干嘛呢"), "chitchat");
   assert.equal(classifyCustomerIntent("无语了"), "chitchat");
   assert.equal(classifyCustomerIntent("？"), "chitchat");
+  assert.equal(classifyCustomerIntent("好的好的你下去吧"), "chitchat");
+  assert.equal(classifyCustomerIntent("没事了"), "chitchat");
+  assert.equal(classifyCustomerIntent("不用了谢谢"), "chitchat");
   assert.equal(classifyCustomerIntent("是否免费上门取送？"), "consultation");
   assert.equal(classifyCustomerIntent("大概几天可以洗完送回？"), "consultation");
   assert.equal(classifyCustomerIntent("怎么预约上门取件？"), "consultation");
@@ -91,16 +94,36 @@ test("模型自认知识不足时转人工，并对客保留确认话术", () =>
   assert.match(miss.suggestionText, /人工同事确认/);
 });
 
-test("误判闲聊时，模型确认话仍转人工", () => {
-  const plan = planCustomerTurn({
+test("闲聊/结束语遇模型误说转人工时，仍短回不建接管", () => {
+  const chat = planCustomerTurn({
     ...base,
     modelConfigured: true,
     modelReply: "您好，关于具体的服务范围或网点信息，我需要向人工同事确认后回复您。",
     customerText: "干嘛呢",
   });
-  assert.equal(plan.status, "handover");
-  assert.equal(plan.reason, "knowledge_insufficient");
-  assert.match(plan.suggestionText, /服务范围或网点/);
+  assert.equal(chat.status, "suggestion");
+  assert.equal(chat.reason, "chitchat");
+  const closing = planCustomerTurn({
+    ...base,
+    modelConfigured: true,
+    modelReply: "您好，这个问题我需要向人工同事确认后回复您。",
+    customerText: "好的好的你下去吧",
+  });
+  assert.equal(closing.status, "suggestion");
+  assert.equal(closing.reason, "chitchat");
+  assert.match(closing.suggestionText ?? "", /有需要再找我/);
+});
+
+test("规划器判定闲聊时，即使正则偏咨询也不因缺知识转人工", () => {
+  const plan = planCustomerTurn({
+    ...base,
+    customerText: "那你们一般怎么安排的呢嗯嗯",
+    intentOverride: "chitchat",
+    modelConfigured: true,
+    modelReply: "好的，您先忙，有事再叫我。",
+  });
+  assert.equal(plan.status, "suggestion");
+  assert.equal(plan.reason, "chitchat");
 });
 
 test("对客文案擦掉美团抖音等平台名", () => {
