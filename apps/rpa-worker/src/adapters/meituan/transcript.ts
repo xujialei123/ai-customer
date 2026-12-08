@@ -50,7 +50,7 @@ export type MeituanOpenSkip =
 
 /**
  * 当前屏要不要点开下一位：有待回复且不是当前会话就切过去。
- * 同名只跳过「多条待处理撞名」；活跃+历史拆行仍可点。
+ * 同名也点：点开会优先点带「待回复」的那一行（见 openMeituanSession）。
  * 冷却只挡连点过快，有其他待回复时应尽快切。
  */
 export function nextMeituanOpen(input: {
@@ -65,7 +65,7 @@ export function nextMeituanOpen(input: {
   return decideMeituanOpen(input).open;
 }
 
-/** 带原因，方便日志看出是白名单没命中、撞名还是冷却。 */
+/** 带原因，方便日志看出是白名单没命中还是冷却。 */
 export function decideMeituanOpen(input: {
   rows: { name: string; unread: number; pendingReply: boolean }[];
   openCustomer: string;
@@ -78,14 +78,6 @@ export function decideMeituanOpen(input: {
   const pending = input.rows
     .filter((row) => row.name.trim() && (row.unread > 0 || row.pendingReply))
     .map((row) => row.name.trim());
-  // 只统计「待处理」同名。经营宝常把同一顾客拆成活跃+历史两行，旧逻辑按整表撞名会永远不点白名单。
-  const pendingCounts = new Map<string, number>();
-  for (const row of input.rows) {
-    const name = row.name.trim();
-    if (!name || (row.unread <= 0 && !row.pendingReply)) continue;
-    pendingCounts.set(name, (pendingCounts.get(name) ?? 0) + 1);
-  }
-  let blockedDuplicate = false;
   let blockedWhitelist = false;
   let blockedCurrent = false;
   let nextName: string | null = null;
@@ -95,10 +87,6 @@ export function decideMeituanOpen(input: {
     if (row.unread <= 0 && !row.pendingReply) continue;
     if (name === input.openCustomer) {
       blockedCurrent = true;
-      continue;
-    }
-    if ((pendingCounts.get(name) ?? 0) > 1) {
-      blockedDuplicate = true;
       continue;
     }
     if (input.audience === "whitelist" && !replyNameListed(input.names, name)) {
@@ -130,20 +118,10 @@ export function decideMeituanOpen(input: {
         pending,
       };
     }
-    if (extras.length > 0 && blockedDuplicate) {
-      return {
-        open: null,
-        reason: `当前已在 ${input.openCustomer}；其余待回复撞名不点`,
-        pending,
-      };
-    }
     return { open: null, reason: `当前已在 ${input.openCustomer}，无需再点`, pending };
   }
-  if (blockedDuplicate && !blockedWhitelist) {
-    return { open: null, reason: "待回复昵称在列表里撞名，为防串会话不点", pending };
-  }
   if (blockedWhitelist) {
-    return { open: null, reason: "待回复不在白名单（或撞名已跳过）", pending };
+    return { open: null, reason: "待回复不在白名单", pending };
   }
   return { open: null, reason: "没有可点的未读/待回复", pending };
 }

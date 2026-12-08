@@ -106,7 +106,7 @@ test("白名单外的待回复不点开，冷却没到也不点", () => {
     lastOpenAt: 0,
     cooldownMs: 60_000,
   }), "AXw710416874");
-  // 两条同名都待回复才因撞名跳过
+  // 两条同名都待回复：仍点开，由 openMeituanSession 优先点待回复行
   const dupPending = decideMeituanOpen({
     rows: [
       { name: "AXw710416874", unread: 1, pendingReply: true },
@@ -119,8 +119,7 @@ test("白名单外的待回复不点开，冷却没到也不点", () => {
     lastOpenAt: 0,
     cooldownMs: 60_000,
   });
-  assert.equal(dupPending.open, null);
-  assert.match(dupPending.reason, /撞名/);
+  assert.equal(dupPending.open, "AXw710416874");
   const skipped = decideMeituanOpen({
     rows: [{ name: "路人甲", unread: 2, pendingReply: true }],
     openCustomer: "",

@@ -291,8 +291,8 @@ async function inspectOnce(now: number): Promise<Round> {
     { platform: "douyin" as const, items: douyinUploads },
     ...recordedBatches,
   ].filter((batch) => batch.items.length > 0);
-  const meituanDuplicate = hasDuplicateNames(meituanRows) ? "，列表有同名（撞名者不点）" : "";
-  const douyinDuplicate = hasDuplicateNames(douyinNames) ? "，列表有同名（撞名者不点）" : "";
+  const meituanDuplicate = hasDuplicateNames(meituanRows) ? "，列表有同名（仍点待回复行）" : "";
+  const douyinDuplicate = hasDuplicateNames(douyinNames) ? "，列表有同名（仍点待回复行）" : "";
   const recordedNote = recordedBatches.length
     ? `，录制包 ${recordedBatches.map((item) => item.platform).join("/")}`
     : "";

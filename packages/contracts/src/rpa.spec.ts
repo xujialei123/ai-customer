@@ -108,12 +108,23 @@ test("美团还有未读时不把这一轮交给抖音；当前 tab 有未读则
     ),
     true,
   );
-  // 活跃+历史同昵称：只有一条待回复时仍算美团有事
+  // 活跃+历史同昵称：待回复仍算美团有事
   assert.equal(
     listNeedsAttentionScoped(
       [
         { name: "AXw710416874", unread: 1, pendingReply: true },
         { name: "AXw710416874", unread: 0, pendingReply: false },
+      ],
+      { audience: "whitelist", names: ["AXw710416874"] },
+    ),
+    true,
+  );
+  // 两条同名都待回复也算有事，不再因撞名当成空闲
+  assert.equal(
+    listNeedsAttentionScoped(
+      [
+        { name: "AXw710416874", unread: 1, pendingReply: true },
+        { name: "AXw710416874", unread: 1, pendingReply: true },
       ],
       { audience: "whitelist", names: ["AXw710416874"] },
     ),
