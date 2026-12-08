@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2>模型配置</h2>
-        <p class="desc">可在此维护供应商与默认模型；密钥加密入库并打码展示。未配置时回退环境变量。平台自动发送请到「自动回复」页配置。</p>
+        <p class="desc">可在此维护供应商与默认模型；新建供应商可选国内常用预设（基地址可改）。密钥加密入库并打码展示；未配置时回退环境变量。平台自动发送请到「自动回复」页配置。</p>
       </div>
       <el-button @click="load">刷新</el-button>
     </div>
@@ -97,8 +97,26 @@
       </el-table>
     </section>
 
-    <el-dialog v-model="providerOpen" :title="providerForm.id ? '编辑供应商' : '新建供应商'" width="480px">
+    <el-dialog v-model="providerOpen" :title="providerForm.id ? '编辑供应商' : '新建供应商'" width="520px">
       <el-form label-width="90px">
+        <el-form-item label="常用预设">
+          <el-select
+            v-model="providerPresetId"
+            clearable
+            filterable
+            placeholder="选一个国内常用供应商，自动填名称和基地址"
+            style="width: 100%"
+            @change="applyProviderPreset"
+          >
+            <el-option
+              v-for="item in PROVIDER_PRESETS"
+              :key="item.id"
+              :label="item.label"
+              :value="item.id"
+            />
+          </el-select>
+          <p class="field-hint">选中后可再改名称与基地址；密钥需自行填写。</p>
+        </el-form-item>
         <el-form-item label="名称"><el-input v-model="providerForm.name" /></el-form-item>
         <el-form-item label="基地址"><el-input v-model="providerForm.base_url" placeholder="https://…/v1" /></el-form-item>
         <el-form-item :label="providerForm.id ? '轮换密钥' : 'API 密钥'">
@@ -114,20 +132,34 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="modelOpen" :title="modelForm.id ? '编辑模型' : '新建模型'" width="480px">
+    <el-dialog v-model="modelOpen" :title="modelForm.id ? '编辑模型' : '新建模型'" width="520px">
       <el-form label-width="90px">
         <el-form-item v-if="!modelForm.id" label="供应商">
-          <el-select v-model="modelForm.provider_id" style="width: 100%">
+          <el-select v-model="modelForm.provider_id" style="width: 100%" @change="onModelProviderChange">
             <el-option v-for="p in providers" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="!modelForm.id" label="用途">
-          <el-select v-model="modelForm.purpose" style="width: 100%">
+          <el-select v-model="modelForm.purpose" style="width: 100%" @change="onModelPurposeChange">
             <el-option label="generator（聊天）" value="generator" />
             <el-option label="embedding（嵌入）" value="embedding" />
             <el-option label="planner" value="planner" />
             <el-option label="rerank" value="rerank" />
             <el-option label="summary" value="summary" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="suggestedModelNames.length" label="模型预设">
+          <el-select
+            v-model="modelNamePreset"
+            clearable
+            filterable
+            allow-create
+            default-first-option
+            placeholder="点选常用模型名，也可下方手改"
+            style="width: 100%"
+            @change="applyModelNamePreset"
+          >
+            <el-option v-for="name in suggestedModelNames" :key="name" :label="name" :value="name" />
           </el-select>
         </el-form-item>
         <el-form-item label="模型名"><el-input v-model="modelForm.model_name" /></el-form-item>
@@ -151,9 +183,124 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { api } from "../api";
+
+/** 国内常用 OpenAI 兼容接口。基地址可改；密钥不预填。 */
+type ProviderPreset = {
+  id: string;
+  label: string;
+  name: string;
+  base_url: string;
+  chat_models: string[];
+  embedding_models: string[];
+  embedding_dimensions?: number;
+};
+
+const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    id: "dashscope",
+    label: "通义千问（阿里云 DashScope）",
+    name: "通义千问",
+    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    chat_models: ["qwen-plus", "qwen-max", "qwen-turbo", "qwen-long"],
+    embedding_models: ["text-embedding-v3", "text-embedding-v2"],
+    embedding_dimensions: 1024,
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek（深度求索）",
+    name: "DeepSeek",
+    base_url: "https://api.deepseek.com/v1",
+    chat_models: ["deepseek-chat", "deepseek-reasoner"],
+    embedding_models: [],
+  },
+  {
+    id: "zhipu",
+    label: "智谱 GLM",
+    name: "智谱",
+    base_url: "https://open.bigmodel.cn/api/paas/v4",
+    chat_models: ["glm-4-plus", "glm-4-air", "glm-4-flash", "glm-4.5-flash"],
+    embedding_models: ["embedding-3", "embedding-2"],
+    embedding_dimensions: 2048,
+  },
+  {
+    id: "moonshot",
+    label: "月之暗面 Kimi",
+    name: "Kimi",
+    base_url: "https://api.moonshot.cn/v1",
+    chat_models: ["kimi-k2-0905-preview", "moonshot-v1-128k", "moonshot-v1-32k", "moonshot-v1-8k"],
+    embedding_models: [],
+  },
+  {
+    id: "doubao",
+    label: "豆包 / 火山方舟",
+    name: "豆包",
+    base_url: "https://ark.cn-beijing.volces.com/api/v3",
+    // 方舟控制台创建推理接入点后，模型名填 ep-xxxxx
+    chat_models: ["ep-xxxxxxxx（方舟推理接入点 ID）"],
+    embedding_models: ["ep-xxxxxxxx（方舟向量接入点 ID）"],
+    embedding_dimensions: 2048,
+  },
+  {
+    id: "siliconflow",
+    label: "硅基流动 SiliconFlow",
+    name: "硅基流动",
+    base_url: "https://api.siliconflow.cn/v1",
+    chat_models: [
+      "deepseek-ai/DeepSeek-V3.2",
+      "Qwen/Qwen3-235B-A22B",
+      "moonshotai/Kimi-K2-Instruct",
+      "THUDM/glm-4-9b-chat",
+    ],
+    embedding_models: ["BAAI/bge-m3", "Qwen/Qwen3-Embedding-8B"],
+    embedding_dimensions: 1024,
+  },
+  {
+    id: "baichuan",
+    label: "百川智能",
+    name: "百川",
+    base_url: "https://api.baichuan-ai.com/v1",
+    chat_models: ["Baichuan4-Turbo", "Baichuan4", "Baichuan3-Turbo"],
+    embedding_models: [],
+  },
+  {
+    id: "yi",
+    label: "零一万物 Yi",
+    name: "零一万物",
+    base_url: "https://api.lingyiwanwu.com/v1",
+    chat_models: ["yi-lightning", "yi-large", "yi-medium"],
+    embedding_models: [],
+  },
+  {
+    id: "minimax",
+    label: "MiniMax",
+    name: "MiniMax",
+    base_url: "https://api.minimax.chat/v1",
+    chat_models: ["MiniMax-Text-01", "abab6.5s-chat"],
+    embedding_models: ["embo-01"],
+    embedding_dimensions: 1536,
+  },
+  {
+    id: "hunyuan",
+    label: "腾讯混元",
+    name: "混元",
+    base_url: "https://api.hunyuan.cloud.tencent.com/v1",
+    chat_models: ["hunyuan-turbos-latest", "hunyuan-large", "hunyuan-lite"],
+    embedding_models: ["hunyuan-embedding"],
+    embedding_dimensions: 1024,
+  },
+  {
+    id: "openai_compat",
+    label: "自定义 OpenAI 兼容",
+    name: "OpenAI 兼容",
+    base_url: "https://api.openai.com/v1",
+    chat_models: ["gpt-4o-mini", "gpt-4o"],
+    embedding_models: ["text-embedding-3-small", "text-embedding-3-large"],
+    embedding_dimensions: 1536,
+  },
+];
 
 interface Status {
   chat: {
@@ -211,6 +358,7 @@ const testingModelId = ref("");
 const effectiveProbe = ref<ProbeResult | null>(null);
 
 const providerOpen = ref(false);
+const providerPresetId = ref<string>("");
 const providerForm = reactive({
   id: "" as string,
   name: "",
@@ -221,6 +369,7 @@ const providerForm = reactive({
 
 const modelOpen = ref(false);
 const editingModelPurpose = ref("");
+const modelNamePreset = ref<string>("");
 const modelForm = reactive({
   id: "" as string,
   provider_id: "",
@@ -232,8 +381,72 @@ const modelForm = reactive({
   is_default: true,
 });
 
+const matchedProviderPreset = computed(() => {
+  const provider = providers.value.find((item) => item.id === modelForm.provider_id);
+  if (!provider) return null;
+  return matchPresetByProvider(provider.name, provider.base_url);
+});
+
+const suggestedModelNames = computed(() => {
+  const preset = matchedProviderPreset.value;
+  if (!preset) return [] as string[];
+  const purpose = modelForm.id ? editingModelPurpose.value : modelForm.purpose;
+  if (purpose === "embedding") return preset.embedding_models;
+  if (purpose === "rerank") return [];
+  return preset.chat_models;
+});
+
 function sourceLabel(source: string): string {
   return source === "database" ? "库内" : "环境变量";
+}
+
+function matchPresetByProvider(name: string, baseUrl: string): ProviderPreset | null {
+  const normalizedUrl = baseUrl.replace(/\/+$/, "").toLowerCase();
+  const byUrl = PROVIDER_PRESETS.find((item) => item.base_url.replace(/\/+$/, "").toLowerCase() === normalizedUrl);
+  if (byUrl) return byUrl;
+  const needle = name.trim().toLowerCase();
+  return (
+    PROVIDER_PRESETS.find((item) => needle.includes(item.name.toLowerCase()) || item.label.toLowerCase().includes(needle)) ??
+    null
+  );
+}
+
+function applyProviderPreset(id: string | number | boolean | undefined): void {
+  if (typeof id !== "string" || !id) return;
+  const preset = PROVIDER_PRESETS.find((item) => item.id === id);
+  if (!preset) return;
+  providerForm.name = preset.name;
+  providerForm.base_url = preset.base_url;
+}
+
+function applyModelNamePreset(name: string | number | boolean | undefined): void {
+  if (typeof name !== "string" || !name) return;
+  modelForm.model_name = name;
+  const preset = matchedProviderPreset.value;
+  if (preset?.embedding_dimensions && (modelForm.purpose === "embedding" || editingModelPurpose.value === "embedding")) {
+    modelForm.dimensions = preset.embedding_dimensions;
+  }
+}
+
+function onModelProviderChange(): void {
+  modelNamePreset.value = "";
+  const names = suggestedModelNames.value;
+  if (!modelForm.model_name && names[0]) {
+    modelNamePreset.value = names[0];
+    applyModelNamePreset(names[0]);
+  }
+}
+
+function onModelPurposeChange(): void {
+  modelNamePreset.value = "";
+  const names = suggestedModelNames.value;
+  if (names[0]) {
+    modelNamePreset.value = names[0];
+    applyModelNamePreset(names[0]);
+  }
+  if (modelForm.purpose === "embedding") {
+    modelForm.dimensions = matchedProviderPreset.value?.embedding_dimensions ?? 1024;
+  }
 }
 
 async function load(): Promise<void> {
@@ -253,6 +466,11 @@ function openProvider(row?: ProviderRow): void {
   providerForm.base_url = row?.base_url ?? "";
   providerForm.api_key = "";
   providerForm.enabled = row?.enabled ?? true;
+  if (row) {
+    providerPresetId.value = matchPresetByProvider(row.name, row.base_url)?.id ?? "";
+  } else {
+    providerPresetId.value = "";
+  }
   providerOpen.value = true;
 }
 
@@ -298,7 +516,15 @@ function openModel(row?: ModelRow): void {
   modelForm.enabled = row?.enabled ?? true;
   modelForm.is_default = row ? row.is_default : true;
   editingModelPurpose.value = row?.purpose ?? "";
+  modelNamePreset.value = row?.model_name ?? "";
   modelOpen.value = true;
+  if (!row) {
+    const names = suggestedModelNames.value;
+    if (!modelForm.model_name && names[0]) {
+      modelNamePreset.value = names[0];
+      applyModelNamePreset(names[0]);
+    }
+  }
 }
 
 async function saveModel(): Promise<void> {
@@ -427,5 +653,11 @@ onMounted(() => {
 }
 .probe-line.fail {
   color: #b42318;
+}
+.field-hint {
+  margin: 6px 0 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.4;
 }
 </style>
