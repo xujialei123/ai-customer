@@ -66,6 +66,37 @@ export class ChannelService {
   }
 
   /**
+   * 新登记默认暂停。确认本机 Chrome 已登录对应经营宝/来客后，人工点启用才开始租约与入库。
+   * 登录失效 / 页面失效不能用这个接口硬改回。
+   */
+  async activate(actor: AuthUser, id: string, reason: string | undefined, ip?: string) {
+    const existing = await this.requireAccount(actor.brandId, id);
+    if (existing.automationStatus === "active") {
+      const current = await this.prisma.platformAccount.findUniqueOrThrow({
+        where: { id },
+        include: { platform: true },
+      });
+      return toAccount(current);
+    }
+    if (existing.automationStatus !== "paused") {
+      throw new ApiException(
+        HttpStatus.CONFLICT,
+        "conflict",
+        existing.automationStatus === "risk_hold"
+          ? "风控暂停请用「恢复」并填写原因"
+          : "当前状态不能直接启用，请先处理登录或页面异常",
+      );
+    }
+    const account = await this.prisma.platformAccount.update({
+      where: { id },
+      data: { automationStatus: "active", statusReason: reason ?? "人工启用巡检" },
+      include: { platform: true },
+    });
+    await this.audit(actor, "platform_account.activate", id, { reason: reason ?? null }, ip);
+    return toAccount(account);
+  }
+
+  /**
    * 只有风控暂停能走恢复，并且必须写原因。
    * 登录失效和页面结构失效不能靠这个接口直接改回可发送。
    */

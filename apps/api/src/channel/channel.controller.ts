@@ -52,6 +52,13 @@ export class ChannelController {
     return this.channel.pause(request.user!, id, pauseSchema.parse(body).reason, request.ip);
   }
 
+  @Post("platform-accounts/:id/activate")
+  @RequirePermissions("channel.operate")
+  activate(@Param("id") id: string, @Body() body: unknown, @Req() request: Request) {
+    const parsed = pauseSchema.parse(body ?? {});
+    return this.channel.activate(request.user!, id, parsed.reason, request.ip);
+  }
+
   @Post("platform-accounts/:id/resume")
   @RequirePermissions("rpa.account.recover")
   resume(@Param("id") id: string, @Body() body: unknown, @Req() request: Request) {
