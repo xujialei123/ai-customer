@@ -1,5 +1,5 @@
 /**
- * 美团经营宝发送。只在云端 auto_send=true 且白名单自测时由巡检调用。
+ * 美团经营宝发送。只在云端 auto_send=true 时由巡检调用。
  * 先点开会话，再填输入框、点发送，最后用右侧气泡确认。
  */
 import type { Page } from "playwright";

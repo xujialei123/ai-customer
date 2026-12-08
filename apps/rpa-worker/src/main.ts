@@ -3,7 +3,7 @@
  * 启动时读取仓库根目录的 .env，单独重启这个进程也能带上边端令牌。
  * 启动时拉起专用 Chrome，打开美团经营宝和抖音来客，再通过 127.0.0.1:18800 附着。
  * 每 5 秒读一次：先美团，还有未读就不切抖音。
- * 仅当云端 auto_send=true（白名单自测）时才拉发送任务并点发送。不填写平台密码。
+ * 仅当云端 auto_send=true（管理端平台自动发送开闸）时才拉发送任务并点发送。不填写平台密码。
  */
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -145,7 +145,7 @@ createServer((_request, response) => {
   response.setHeader("content-type", "application/json");
   response.end(JSON.stringify({ data: { role: "rpa-worker", pid: process.pid, auto_send: cloud.autoSend, ...latest }, error: null }));
 }).listen(port, () => {
-  log.info(`边端已监听 ${port}。每 ${pollMs / 1000} 秒巡检一次；人工回复会点发送，AI 发送仍需白名单自测开闸。`);
+  log.info(`边端已监听 ${port}。每 ${pollMs / 1000} 秒巡检一次；人工回复会点发送，AI 发送仍需管理端自动发送开闸。`);
 });
 
 void patrol();
@@ -727,7 +727,7 @@ async function report(round: Round): Promise<void> {
 
 /**
  * 拉发送任务并在平台点发送。
- * 人工工作台回复始终可发；AI 仅当云端 auto_send（白名单自测）且 may_send 为真。
+ * 人工工作台回复始终可发；AI 仅当云端 auto_send 且 may_send 为真。
  */
 async function processOutboundSends(): Promise<void> {
   if (!apiBase || !workerToken) return;

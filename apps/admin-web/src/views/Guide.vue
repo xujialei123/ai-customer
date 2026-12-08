@@ -26,7 +26,7 @@
     <section id="hard-rules" class="page-card">
       <h3 class="section-title">硬性规则（务必遵守）</h3>
       <ul class="bullet">
-        <li><strong>自动发送默认关。</strong>仅「自动回复」开启平台自动发送，且范围为<strong>白名单</strong>时，才会对白名单顾客创建发送任务并由边端点发送。选「全部客户」时即使开了开关也不发。</li>
+        <li><strong>自动发送默认关。</strong>仅「自动回复」开启平台自动发送时，才对当前受众范围内的 AI 会话建发送任务并由边端点发送。白名单与全部客户规则相同；白名单时仍只处理名单内顾客。</li>
         <li><strong>白名单外</strong>：不入库、不回复、不转人工。</li>
         <li><strong>不填平台密码</strong>到本系统；不调用订单写接口；不编造洗衣单、金额、时效、满意度。</li>
         <li><strong>对客文案</strong>禁止出现「美团」「抖音」「点评」等平台名（平台会拦截）；用「线上渠道」「本平台」等说法。</li>
@@ -43,7 +43,7 @@
           <router-link class="goto" to="/accounts">去配置</router-link>
         </li>
         <li>
-          <strong>自动回复</strong> → 仅白名单 + 测试昵称；需要代发再开「平台自动发送」
+          <strong>自动回复</strong> → 建议先白名单 + 测试昵称；需要代发再开「平台自动发送」（全部客户规则相同）
           <router-link class="goto" to="/ai-reply">去配置</router-link>
         </li>
         <li>
@@ -211,7 +211,7 @@
           <router-link to="/ai-reply">打开</router-link>
         </header>
         <p><strong>干什么：</strong>控制谁进 AI、是否允许边端代发。</p>
-        <p><strong>怎么用：</strong>自测务必「仅白名单」+ 真实列表昵称；确认稳定前不要开全量。「平台自动发送」仅白名单有效。</p>
+        <p><strong>怎么用：</strong>建议先「仅白名单」+ 真实列表昵称自测；确认稳定后再切「全部客户」。「平台自动发送」对白名单与全部客户规则相同，仍须开开关。</p>
       </article>
 
       <article class="mod">
@@ -350,7 +350,7 @@
         <dd>旧逻辑可能把较长结束语当咨询。当前应：闲聊/结束语短回不建接管；业务咨询无已发布知识才转人工。仍异常时到「AI 运行」看 reason。</dd>
 
         <dt>开了自动发送却不发？</dt>
-        <dd>必须同时：范围为白名单、开关开、会话为 AI 模式、边端在线且持有租约、账号自动化为 active。全部客户时强制不发。</dd>
+        <dd>必须同时：自动发送开关开、顾客在当前受众范围内、会话为 AI 模式、边端在线且持有租约、账号自动化为 active。</dd>
 
         <dt>知识写了但不回答？</dt>
         <dd>是否已<strong>发布</strong>；向量模型是否可用；问题是否被当成闲聊。查「AI 运行」引用片段。</dd>

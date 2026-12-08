@@ -64,8 +64,8 @@ const overview = ref<Overview | null>(null);
 
 const autoSendLabel = computed(() => {
   const queue = overview.value?.queues.ai_outbound_send;
-  if (queue === "whitelist_only") return "白名单自测开闸";
-  if (overview.value?.dependencies.llm.auto_send_enabled) return "已开（须白名单）";
+  if (queue === "enabled" || overview.value?.dependencies.llm.auto_send_enabled) return "已开闸";
+  if (queue === "whitelist_only") return "已开闸"; // 兼容旧 API
   return "关闭";
 });
 

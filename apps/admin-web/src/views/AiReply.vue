@@ -3,7 +3,10 @@
     <div class="page-head">
       <div>
         <h2>自动回复</h2>
-        <p class="desc">白名单昵称进入 AI。名单外不入库、不回复。平台自动点发送仅在下方开关开启且范围为白名单时生效。</p>
+        <p class="desc">
+          白名单：仅名单内昵称进入 AI，名单外不入库。全部客户：范围内顾客按同一套 AI / 自动发送规则。
+          平台自动点发送看下方开关，与受众范围无关（默认关）。
+        </p>
       </div>
     </div>
 
@@ -16,22 +19,22 @@
       </div>
       <ol v-show="guideOpen" class="guide-steps">
         <li>
-          <strong>先用白名单自测</strong>
-          <span>选「仅白名单」，昵称与经营宝/来客列表一致（一行一个）。名单外顾客不入库、不回复、不转人工。</span>
+          <strong>建议先白名单自测</strong>
+          <span>选「仅白名单」，昵称与经营宝/来客列表一致。名单外不入库、不回复、不转人工。</span>
+        </li>
+        <li>
+          <strong>全部客户</strong>
+          <span>选「全部客户」后，入库与 AI 接待不再看名单；自动发送规则与白名单相同，仍须打开下方开关才会代发。</span>
         </li>
         <li>
           <strong>平台自动发送</strong>
-          <span>仅白名单时可开。开启后 AI 建议可生成发送任务，由边端在平台点发送。「全部客户」时开关无效。</span>
-        </li>
-        <li>
-          <strong>和知识 / 闲聊的关系</strong>
-          <span>业务咨询靠已发布知识库；没命中才转人工。闲聊、结束语（如「好的好的你下去吧」）短回，不建接管。完整步骤见 <router-link to="/guide">使用引导</router-link>。</span>
+          <span>开启后，范围内 AI 会话可创建发送任务，由边端在平台点发送。完整说明见 <router-link to="/guide">使用引导</router-link>。</span>
         </li>
       </ol>
     </section>
 
     <section class="page-card">
-      <el-radio-group v-model="audience" @change="onAudienceChange">
+      <el-radio-group v-model="audience">
         <el-radio value="whitelist">仅白名单</el-radio>
         <el-radio value="all">全部客户</el-radio>
       </el-radio-group>
@@ -46,12 +49,12 @@
       <div class="auto-send">
         <el-switch
           v-model="autoSendEnabled"
-          :disabled="!canWrite || audience !== 'whitelist'"
+          :disabled="!canWrite"
           active-text="平台自动发送"
           inactive-text="仅生成建议"
         />
         <p class="hint">
-          开启后，白名单会话可创建发送任务并由边端在平台点发送。选「全部客户」时此开关无效且保存时会强制关闭。
+          开启后，当前受众范围内的 AI 会话可创建发送任务并由边端点发送（白名单或全部客户规则相同）。默认关闭。
         </p>
       </div>
       <el-button v-if="canWrite" type="primary" @click="save">保存</el-button>
@@ -78,10 +81,6 @@ const namesText = ref("");
 const autoSendEnabled = ref(false);
 const guideOpen = ref(true);
 
-function onAudienceChange(value: string | number | boolean | undefined): void {
-  if (value !== "whitelist") autoSendEnabled.value = false;
-}
-
 /** 打开页面时读当前范围、名单和自动发送闸门。没配过时接口按白名单、发送关返回。 */
 async function load(): Promise<void> {
   const result = await api<AiReplySettings>("/api/v1/settings/ai-reply");
@@ -90,7 +89,7 @@ async function load(): Promise<void> {
   autoSendEnabled.value = result.auto_send_enabled === true;
 }
 
-/** 保存范围与闸门。一行一个昵称；全部客户时服务端会关掉自动发送。 */
+/** 保存范围与闸门。一行一个昵称；自动发送与受众独立保存。 */
 async function save(): Promise<void> {
   try {
     const names = namesText.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);

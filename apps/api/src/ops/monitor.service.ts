@@ -65,7 +65,7 @@ export class MonitorService {
         waiting_takeovers: waitingTakeovers,
         pending_rpa_tasks: pendingRpa,
         open_incidents: openIncidents,
-        ai_outbound_send: autoSend ? "whitelist_only" : "disabled",
+        ai_outbound_send: autoSend ? "enabled" : "disabled",
       },
       workers: workers.map((row) => ({
         code: row.code,

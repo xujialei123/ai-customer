@@ -45,7 +45,7 @@ export class RpaService {
     @Inject(AppEnv) private readonly env: AppEnv,
   ) {}
 
-  /** 管理端自动发送开闸且受众为白名单。 */
+  /** 管理端自动发送开闸（白名单或全部客户）。 */
   private autoSendForBrand(brandId: string): Promise<boolean> {
     return this.replyPolicy.isAutoSendEnabled(brandId);
   }
@@ -258,7 +258,7 @@ export class RpaService {
   /**
    * 只返回这台边端已经持有租约的任务。
    * 不把另一台机器没确认的任务改派过来。
-   * 人工出站始终可拉；AI 出站仅当白名单自测 auto_send 开闸。
+   * 人工出站始终可拉；AI 出站仅当管理端 auto_send 开闸。
    */
   async pull(token: string) {
     const worker = await this.requireWorker(token);

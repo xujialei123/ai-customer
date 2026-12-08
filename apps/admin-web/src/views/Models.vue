@@ -32,7 +32,7 @@
         <el-descriptions-item label="嵌入维度">{{ status.embedding.dimensions }}</el-descriptions-item>
         <el-descriptions-item label="嵌入密钥">{{ status.embedding.api_key_masked || "未配置" }}</el-descriptions-item>
         <el-descriptions-item label="嵌入可用">{{ status.embedding.configured ? "是" : "否" }}</el-descriptions-item>
-        <el-descriptions-item label="自动发送">{{ status.auto_send_enabled ? "白名单开闸" : "关闭" }}</el-descriptions-item>
+        <el-descriptions-item label="自动发送">{{ status.auto_send_enabled ? "已开闸" : "关闭" }}</el-descriptions-item>
       </el-descriptions>
       <p v-if="effectiveProbe" class="probe-line" :class="effectiveProbe.ok ? 'ok' : 'fail'">
         {{ effectiveProbe.ok ? "通过" : "失败" }} · {{ effectiveProbe.detail }} · {{ effectiveProbe.latency_ms }}ms

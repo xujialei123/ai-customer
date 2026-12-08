@@ -228,7 +228,7 @@ export class MessageService {
   }
 
   /**
-   * 入站接受后由边端链路触发。白名单自测开闸时才写出站任务。
+   * 入站接受后由边端链路触发。管理端自动发送开闸时才写出站任务。
    */
   async suggestAfterIngress(conversationId: string): Promise<void> {
     const conversation = await this.prisma.conversation.findUnique({
@@ -249,7 +249,7 @@ export class MessageService {
   /**
    * 按最后一条顾客消息生成建议或转人工说明。
    * 流程：规则 → 规划 JSON → 订单/知识工具 → 生成与门闸。
-   * 默认只写 ai_runs。管理端开启自动发送且受众为白名单时才写出站与 rpa_tasks。
+   * 默认只写 ai_runs。管理端开启自动发送时才写出站与 rpa_tasks（白名单/全部客户同一闸门）。
    */
   async suggest(actor: AuthUser, conversationId: string) {
     const conversation = await this.requireConversation(actor.brandId, conversationId);
@@ -715,7 +715,7 @@ export class MessageService {
     }
   }
 
-  /** 管理端开启自动发送且受众为白名单时创建发送任务。全部客户一律不发。 */
+  /** 管理端开启自动发送时创建发送任务（白名单与全部客户同一闸门）。 */
   private async enqueueWhitelistAutoSend(input: {
     brandId: string;
     conversationId: string;
@@ -734,7 +734,7 @@ export class MessageService {
       nickname: identity?.identity.nickname || input.nickname,
     });
     if (created?.created) {
-      this.log.log(`白名单自测已创建发送任务 message=${created.id}`);
+      this.log.log(`自动发送已创建发送任务 message=${created.id}`);
       this.notifyConversation(input.brandId, input.conversationId, "message.outbound");
     }
   }

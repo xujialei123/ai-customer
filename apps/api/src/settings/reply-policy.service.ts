@@ -4,7 +4,7 @@ import { ApiException } from "../common/api-exception";
 import { PrismaService } from "../common/prisma.service";
 import type { AuthUser } from "../common/request-context";
 
-/** 自动回复范围与平台自动发送闸门。名单外不建会话；自动发送仅白名单受众可开。 */
+/** 自动回复范围与平台自动发送闸门。白名单时名单外不建会话；自动发送随开关，白名单/全部客户同一套规则。 */
 @Injectable()
 export class ReplyPolicyService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
@@ -24,14 +24,14 @@ export class ReplyPolicyService {
 
   /**
    * 品牌是否允许 AI 自动在平台点发送。
-   * 必须：库内开关开 + 受众为 whitelist。「全部客户」即使误开开关也不发。
+   * 只看库内开关。受众为白名单或全部客户时规则相同：开闸即可对范围内的 AI 会话建发送任务。
    */
   async isAutoSendEnabled(brandId: string): Promise<boolean> {
     const policy = await this.prisma.aiReplyPolicy.findUnique({
       where: { brandId },
-      select: { audience: true, autoSendEnabled: true },
+      select: { autoSendEnabled: true },
     });
-    return policy?.autoSendEnabled === true && policy.audience === "whitelist";
+    return policy?.autoSendEnabled === true;
   }
 
   /** 整份替换名单与闸门。审计只记范围、人数和开关，不把昵称再抄进日志。 */
@@ -41,7 +41,7 @@ export class ReplyPolicyService {
     ip?: string,
   ) {
     const names = uniqueNames(input.names);
-    const autoSendEnabled = input.audience === "whitelist" && input.auto_send_enabled;
+    const autoSendEnabled = input.auto_send_enabled === true;
     await this.prisma.$transaction(async (tx) => {
       await tx.aiReplyPolicy.upsert({
         where: { brandId: actor.brandId },

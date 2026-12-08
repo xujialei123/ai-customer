@@ -317,7 +317,7 @@ export async function createHumanReply(
 }
 
 /**
- * 白名单自测：把 AI 建议写成待发送出站，并挂一条 send 任务给边端。
+ * 自动发送开闸时：把 AI 建议写成待发送出站，并挂一条 send 任务给边端。
  * 同一入站已有 AI 出站时直接返回原消息，不双发。
  */
 export async function createAiAutoReply(

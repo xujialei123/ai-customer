@@ -151,7 +151,7 @@ export async function pullCloud(input: {
     names: data.reply_names ?? [],
     meituanLeaseHeld: held(meituanAccountId),
     douyinLeaseHeld: held(douyinAccountId),
-    autoSend: data.auto_send === true && data.reply_audience !== "all",
+    autoSend: data.auto_send === true,
     recording: data.recording ?? null,
     probe: data.probe ?? null,
     recordedPacks,
