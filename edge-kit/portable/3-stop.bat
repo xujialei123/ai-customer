@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 setlocal
 title AIC Edge Stop
 REM Kill only the edge PID in aic-edge.lock. Do NOT use taskkill /T (keeps Chrome).

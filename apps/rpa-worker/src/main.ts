@@ -56,13 +56,17 @@ import { activePlatforms, detectFromTargets } from "./platform-registry";
 import { isDouyinListNoise, readDouyinList, readMeituanList } from "./read-pages";
 
 loadDotEnv();
-/** Windows 黑窗口默认 GBK，pino 输出 UTF-8 会乱码；与 edge-kit 的 chcp 65001 对齐。 */
+/**
+ * Windows：bat 里应先 chcp 65001；这里再尽力设一次（子进程 chcp 改不了父控制台，仅作兜底）。
+ * 真正防乱码靠 @aic/logger 在 TTY 下同步 pretty（WriteConsoleW）。
+ */
 if (process.platform === "win32") {
   try {
     execSync("chcp 65001 >nul", { stdio: "ignore", windowsHide: true, shell: true });
   } catch {
-    /* 控制台代码页改不了也不阻塞边端 */
+    /* ignore */
   }
+  process.env.PYTHONUTF8 = process.env.PYTHONUTF8 || "1";
 }
 const log = createAppLogger({ service: "rpa-worker" });
 
@@ -598,6 +602,23 @@ function counts(label: string, rows: { unread: number; pendingReply: boolean }[]
   return `（${label} ${rows.length} 个会话，未读 ${unread}，待回复 ${pending}）`;
 }
 
+let lastGateLine = "";
+/** 心跳后打一次闸门摘要，方便对照「不切会话 / 不自动发」。 */
+function logCloudGates(view: CloudView): void {
+  const line = [
+    `auto_send=${view.autoSend ? "on" : "off"}`,
+    `audience=${view.audience}`,
+    `names=${view.names.length}`,
+    `meituan=${view.meituanAccountId ? (view.meituanLeaseHeld ? "lease_ok" : "no_lease") : "missing"}`,
+    `douyin=${view.douyinAccountId ? (view.douyinLeaseHeld ? "lease_ok" : "no_lease") : "missing"}`,
+  ].join(" ");
+  if (line === lastGateLine) return;
+  lastGateLine = line;
+  log.info(
+    `云端闸门 ${line}${view.names.length ? `；白名单=[${view.names.slice(0, 8).join("、")}]` : "；白名单为空（不会点开/入库）"}`,
+  );
+}
+
 /**
  * 有令牌才心跳。心跳拿到对应平台的账号租约后，才把这一轮新气泡入库。
  * 没配令牌时仍然巡检，消息留在页面上。
@@ -631,8 +652,20 @@ async function report(round: Round): Promise<void> {
       return;
     }
     const packAccountIds = view.recordedPacks.map((pack) => pack.account_id).filter(Boolean);
-    const learned = [view.meituanAccountId, view.douyinAccountId, ...packAccountIds].filter(Boolean).slice(0, 5);
-    if (learned.some((accountId) => !requested.includes(accountId))) {
+    const activeIds = view.accounts
+      .filter((account) => account.automation_status !== "paused" && account.automation_status !== "disabled")
+      .map((account) => account.id);
+    const learned = [...new Set([
+      view.meituanAccountId,
+      view.douyinAccountId,
+      ...packAccountIds,
+      ...activeIds,
+    ].filter(Boolean))].slice(0, 5);
+    const needLeaseRetry =
+      learned.some((accountId) => !requested.includes(accountId))
+      || (Boolean(view.meituanAccountId) && !view.meituanLeaseHeld)
+      || (Boolean(view.douyinAccountId) && !view.douyinLeaseHeld);
+    if (needLeaseRetry && learned.length > 0) {
       const again = await pullCloud({
         apiBase,
         token: workerToken,
@@ -648,6 +681,7 @@ async function report(round: Round): Promise<void> {
       if (again) view = again;
     }
     cloud = view;
+    logCloudGates(view);
     if (view.recording && !recordingBusy) {
       void runRecordingCapture(view.recording).catch((error) => {
         log.error({ err: error instanceof Error ? error : new Error(String(error)) }, "录制采集失败");

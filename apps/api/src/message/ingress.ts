@@ -81,16 +81,18 @@ async function acceptOne(
     }
 
     const policy = await loadReplyPolicy(tx, account.brandId);
-    if (item.direction === "in" && policy.audience === "whitelist" && !replyNameListed(policy.names, item.nickname)) {
+    // 先落身份再判白名单，避免气泡昵称为空时误跳过已建档顾客。
+    const identity = await upsertIdentity(tx, account, item);
+    const replyNickname = item.nickname || identity.nickname;
+    if (item.direction === "in" && policy.audience === "whitelist" && !replyNameListed(policy.names, replyNickname)) {
       await leaveUnlisted(tx, account.id, item.platformConversationKey);
       return { clientItemId: item.clientItemId, outcome: "skipped", reason: "not_on_whitelist" };
     }
-    const identity = await upsertIdentity(tx, account, item);
     const opaque = isOpaque(item.messageType, item.contentText);
     const eligible = aiAutoReplyEligible({
       audience: policy.audience,
       names: policy.names,
-      nickname: item.nickname || identity.nickname,
+      nickname: replyNickname,
       customerStatus: identity.customerStatus,
       opaque,
     });

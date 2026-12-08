@@ -1,4 +1,6 @@
 @echo off
+chcp 65001 >nul
+set PYTHONUTF8=1
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 title AIC Edge Restart
@@ -41,7 +43,7 @@ if errorlevel 1 (
 )
 
 if not exist "node_modules\" (
-  echo [ERROR] Missing node_modules. Run First Setup bat first.
+  echo [ERROR] Missing node_modules. Run 1-setup.bat first.
   goto END
 )
 

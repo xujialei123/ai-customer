@@ -1,4 +1,6 @@
 @echo off
+chcp 65001 >nul
+set PYTHONUTF8=1
 setlocal
 cd /d "%~dp0"
 title AIC Edge
@@ -46,7 +48,7 @@ if not exist "node_modules\" (
 call pnpm edge
 echo.
 echo Edge process exited.
-echo If it said another edge is running, close the other window or use Stop/Restart bat.
+echo If it said another edge is running, close the other window or use 3-stop / 4-restart.
 
 :END
 echo.
