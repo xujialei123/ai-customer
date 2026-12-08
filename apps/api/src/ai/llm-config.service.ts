@@ -42,6 +42,7 @@ export class LlmConfigService {
   ) {}
 
   async listProviders(actor: AuthUser) {
+    await this.materializeEnvEndpoints(actor.brandId);
     const rows = await this.prisma.llmProvider.findMany({
       where: { brandId: actor.brandId },
       orderBy: { createdAt: "asc" },
@@ -101,6 +102,7 @@ export class LlmConfigService {
   }
 
   async listModels(actor: AuthUser, purpose?: string) {
+    await this.materializeEnvEndpoints(actor.brandId);
     const rows = await this.prisma.llmModel.findMany({
       where: {
         brandId: actor.brandId,
@@ -128,7 +130,12 @@ export class LlmConfigService {
     ip?: string,
   ) {
     await this.requireProvider(actor.brandId, input.provider_id);
-    const makeDefault = input.is_default ?? false;
+    // 未显式指定时：仅当该用途还没有默认模型才自动设默认，避免新建盖掉原默认（含环境变量落库的 Agnes）。
+    const existingDefault = await this.prisma.llmModel.findFirst({
+      where: { brandId: actor.brandId, purpose: input.purpose, isDefault: true },
+      select: { id: true },
+    });
+    const makeDefault = input.is_default === true || (input.is_default === undefined && !existingDefault);
     const row = await this.prisma.$transaction(async (tx) => {
       if (makeDefault) {
         await tx.llmModel.updateMany({
@@ -152,7 +159,7 @@ export class LlmConfigService {
         include: { provider: { select: { id: true, name: true, enabled: true } } },
       });
     });
-    await this.audit(actor, "llm.model.create", row.id, { purpose: row.purpose, model: row.modelName }, ip);
+    await this.audit(actor, "llm.model.create", row.id, { purpose: row.purpose, model: row.modelName, is_default: makeDefault }, ip);
     return this.presentModel(row);
   }
 
@@ -319,6 +326,7 @@ export class LlmConfigService {
   }
 
   async status(actor: AuthUser) {
+    await this.materializeEnvEndpoints(actor.brandId);
     const [chat, embedding, autoSend] = await Promise.all([
       this.resolve(actor.brandId, "generator"),
       this.resolve(actor.brandId, "embedding"),
@@ -414,6 +422,95 @@ export class LlmConfigService {
         detail: sanitizeProbeError(error, input.apiKey),
       };
     }
+  }
+
+  /**
+   * 把环境变量里的聊天/嵌入配置落成库内供应商与模型，避免「当前生效」一直只靠 env、
+   * 新建其他默认模型后 Agnes 等记录从列表里消失、也无法切回。
+   * 已有同基址供应商则复用；仅在该用途尚无默认时把落库模型标为默认。
+   */
+  private async materializeEnvEndpoints(brandId: string): Promise<void> {
+    if (!this.env.appMasterKey) return;
+    await this.materializeEnvPurpose(brandId, {
+      purpose: "generator",
+      name: "Agnes",
+      baseUrl: normalizeBaseUrl(this.env.llmBaseUrl ?? "https://api.agnes-ai.cn/v1"),
+      modelName: this.env.llmModel ?? "agnes-3.0-flash",
+      apiKey: this.env.llmApiKey,
+      dimensions: null,
+    });
+    const embeddingBase = normalizeBaseUrl(
+      this.env.embeddingBaseUrl ?? "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    );
+    await this.materializeEnvPurpose(brandId, {
+      purpose: "embedding",
+      name: embeddingBase.includes("dashscope") ? "通义嵌入" : "嵌入（环境变量）",
+      baseUrl: embeddingBase,
+      modelName: this.env.embeddingModel ?? "text-embedding-v3",
+      apiKey: this.env.embeddingApiKey,
+      dimensions: this.env.embeddingDimensions,
+    });
+  }
+
+  private async materializeEnvPurpose(
+    brandId: string,
+    input: {
+      purpose: "generator" | "embedding";
+      name: string;
+      baseUrl: string;
+      modelName: string;
+      apiKey: string | undefined;
+      dimensions: number | null;
+    },
+  ): Promise<void> {
+    if (!input.apiKey?.trim() || !this.env.appMasterKey) return;
+
+    let provider = await this.prisma.llmProvider.findFirst({
+      where: { brandId, baseUrl: input.baseUrl },
+    });
+    if (!provider) {
+      provider = await this.prisma.llmProvider.create({
+        data: {
+          brandId,
+          name: input.name,
+          baseUrl: input.baseUrl,
+          apiKeyCiphertext: sealSecret(input.apiKey.trim(), this.env.appMasterKey),
+          enabled: true,
+        },
+      });
+    } else if (!provider.apiKeyCiphertext) {
+      provider = await this.prisma.llmProvider.update({
+        where: { id: provider.id },
+        data: { apiKeyCiphertext: sealSecret(input.apiKey.trim(), this.env.appMasterKey) },
+      });
+    }
+
+    const existingModel = await this.prisma.llmModel.findFirst({
+      where: {
+        brandId,
+        providerId: provider.id,
+        purpose: input.purpose,
+        modelName: input.modelName,
+      },
+    });
+    if (existingModel) return;
+
+    const hasDefault = await this.prisma.llmModel.findFirst({
+      where: { brandId, purpose: input.purpose, isDefault: true },
+      select: { id: true },
+    });
+    await this.prisma.llmModel.create({
+      data: {
+        brandId,
+        providerId: provider.id,
+        modelName: input.modelName,
+        purpose: input.purpose,
+        timeoutMs: 12_000,
+        dimensions: input.purpose === "embedding" ? (input.dimensions ?? this.env.embeddingDimensions) : null,
+        enabled: true,
+        isDefault: !hasDefault,
+      },
+    });
   }
 
   private envFallback(purpose: "generator" | "embedding"): ResolvedLlmEndpoint {

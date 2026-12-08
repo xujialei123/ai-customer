@@ -3,7 +3,10 @@
     <div class="page-head">
       <div>
         <h2>模型配置</h2>
-        <p class="desc">可在此维护供应商与默认模型；新建供应商可选国内常用预设（基地址可改）。密钥加密入库并打码展示；未配置时回退环境变量。平台自动发送请到「自动回复」页配置。</p>
+        <p class="desc">
+          可在此维护供应商与默认模型；新建不会删除旧记录。环境变量里的 Agnes/嵌入会自动落成列表项，换默认请点「设默认」。
+          新建供应商可选国内常用预设（基地址可改）。密钥加密入库；无库内默认时回退环境变量。平台自动发送请到「自动回复」页配置。
+        </p>
       </div>
       <el-button @click="load">刷新</el-button>
     </div>
@@ -169,6 +172,7 @@
         </el-form-item>
         <el-form-item v-if="!modelForm.id" label="设为默认">
           <el-switch v-model="modelForm.is_default" />
+          <p class="field-hint">默认关：只新增记录，不抢现有默认。需要切换时再打开，或保存后点「设默认」。</p>
         </el-form-item>
         <el-form-item label="启用">
           <el-switch v-model="modelForm.enabled" />
@@ -199,6 +203,14 @@ type ProviderPreset = {
 };
 
 const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    id: "agnes",
+    label: "Agnes（环境变量默认）",
+    name: "Agnes",
+    base_url: "https://api.agnes-ai.cn/v1",
+    chat_models: ["agnes-3.0-flash", "agnes-3.0"],
+    embedding_models: [],
+  },
   {
     id: "dashscope",
     label: "通义千问（阿里云 DashScope）",
@@ -380,7 +392,7 @@ const modelForm = reactive({
   timeout_ms: 12_000,
   dimensions: 1024 as number | null,
   enabled: true,
-  is_default: true,
+  is_default: false,
 });
 
 const matchedProviderPreset = computed(() => {
@@ -449,6 +461,9 @@ function onModelPurposeChange(): void {
   if (modelForm.purpose === "embedding") {
     modelForm.dimensions = matchedProviderPreset.value?.embedding_dimensions ?? 1024;
   }
+  if (!modelForm.id) {
+    modelForm.is_default = !models.value.some((item) => item.purpose === modelForm.purpose);
+  }
 }
 
 async function load(): Promise<void> {
@@ -516,7 +531,9 @@ function openModel(row?: ModelRow): void {
   modelForm.timeout_ms = row?.timeout_ms ?? 12_000;
   modelForm.dimensions = row?.dimensions ?? 1024;
   modelForm.enabled = row?.enabled ?? true;
-  modelForm.is_default = row ? row.is_default : true;
+  // 新建默认不抢默认位；该用途尚无任何模型时才自动勾选默认。
+  const purposeHasModel = models.value.some((item) => item.purpose === (row?.purpose ?? "generator"));
+  modelForm.is_default = row ? row.is_default : !purposeHasModel;
   editingModelPurpose.value = row?.purpose ?? "";
   modelNamePreset.value = row?.model_name ?? "";
   modelOpen.value = true;
