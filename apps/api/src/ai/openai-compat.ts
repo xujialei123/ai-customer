@@ -32,19 +32,24 @@ export async function chatCompletion(input: {
         messages: input.messages,
         max_tokens: input.maxTokens ?? 400,
         temperature: input.temperature ?? 0.2,
+        // DeepSeek flash/v4-pro 默认思考模式：短 max_tokens 时 content 常为空，只填 reasoning_content。
+        // 客服短回关掉思考，保证 content 有字、延迟更低。
+        thinking: { type: "disabled" },
+        reasoning_effort: "none",
       }),
       signal: controller.signal,
     });
     const body = (await response.json()) as {
       model?: string;
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
       error?: { message?: string };
     };
     if (!response.ok) {
       throw new Error(body.error?.message ?? `聊天模型 HTTP ${response.status}`);
     }
-    const text = body.choices?.[0]?.message?.content?.trim() ?? "";
+    const message = body.choices?.[0]?.message;
+    const text = message?.content?.trim() || message?.reasoning_content?.trim() || "";
     if (!text) throw new Error("聊天模型返回空内容");
     return {
       text,
