@@ -31,15 +31,52 @@ const CLOSING =
   /(你下去吧|下去吧|没事了|不用了|可以了|就这样|先这样|好的好的|行了行了|知道啦|没问题了|谢谢了|好的谢谢|不用谢谢|先不聊了|先挂了|没事谢谢)/;
 const EXPLICIT_HUMAN = /转人工|人工客服|找人工|真人|不要机器人|别用自动回复/;
 const MODEL_CANT = /我需要向人工同事确认后回复您|向人工同事确认|无法从(?:已发布)?知识/;
-const CUSTOMER_CONFIRM =
+/** 通用转人工前对客确认（可被模型改写得更自然）。 */
+export const CUSTOMER_CONFIRM =
   "您好，这个问题我需要向人工同事确认后回复您。";
 /** 看图后的安抚 + 引导补拍；不定损，可同步转人工。 */
 export const IMAGE_CARE_REPLY =
   "抱歉给您带来不便。我已收到您发来的照片，会转给同事尽快核对。为方便处理，如方便请再补拍一张清晰的水洗标或问题部位特写。";
+/** 纯文字售后（洗坏/破损等）安抚；不定损不定责。 */
+export const AFTERCARE_CARE_REPLY =
+  "抱歉给您带来不便。我已帮您转给同事尽快核对处理，请稍等。如方便也可发一张问题部位清晰照片，便于核实。";
 const IMAGE_DESC_MARK = /\[顾客图片描述\]/;
 const AFTERCARE_VISUAL =
-  /破损|污渍|发黄|发黑|褪色|缩水|开线|拉链|掉色|磨损|水洗标|标签|吊牌|纽扣|损坏|脏|霉|虫蛀|变形/;
+  /破损|污渍|发黄|发黑|褪色|缩水|开线|拉链|掉色|磨损|水洗标|标签|吊牌|纽扣|损坏|脏|霉|虫蛀|变形|洗碎|洗坏|弄坏|丢失|洗丢|撕破|破了|碎了/;
 const CLAIM_DEMAND = /退款|赔偿|补偿|赔钱|全额退|要说法|投诉|报警|消协|媒体/;
+const INTERNAL_HANDOVER_DRAFT = /系统没有(?:生成|向顾客发送|发送)/;
+
+/** 是否像售后争议/衣损表述（可无图）。 */
+export function isAftercareCustomerText(text: string): boolean {
+  const t = text.trim();
+  return AFTERCARE_VISUAL.test(t) || CLAIM_DEMAND.test(t);
+}
+
+/** 转人工前默认对客话术（模型失败时回退）。 */
+export function handoverCareFallback(input: {
+  customerText: string;
+  hasImageDescription?: boolean;
+}): string {
+  if (input.hasImageDescription) return IMAGE_CARE_REPLY;
+  if (isAftercareCustomerText(input.customerText)) return AFTERCARE_CARE_REPLY;
+  return CUSTOMER_CONFIRM;
+}
+
+/** 工作台/内部说明，不能直接发给顾客。 */
+export function isInternalHandoverDraft(text: string | null | undefined): boolean {
+  const t = text?.trim() ?? "";
+  if (!t) return true;
+  return INTERNAL_HANDOVER_DRAFT.test(t);
+}
+
+export function handoverCareSystemPrompt(): string {
+  return [
+    "你是洗衣品牌客服。顾客这句需要转人工同事处理。",
+    "请写一两句自然、礼貌的对客回复：先致歉或安抚，说明已转同事尽快核对；必要时可请补充洗衣单号或清晰照片。",
+    "禁止承诺退款、赔偿、改价或具体金额；禁止判定损坏责任；禁止出现「美团」「抖音」「点评」等平台名。",
+    "不要说「系统」「机器人」；不要输出内部备注。",
+  ].join("\n");
+}
 
 export function asksPriceOrFee(text: string): boolean {
   return PRICE_ASK.test(text.trim());
@@ -124,30 +161,32 @@ export function planCustomerTurn(input: {
   const imageTurn = Boolean(input.hasImageDescription) || IMAGE_DESC_MARK.test(text);
 
   if (intent === "handover") {
-    // 带图的转人工/退赔诉求：安抚并请补拍，不定损。
-    if (imageTurn) {
-      return {
-        status: "handover",
-        reason: "rule_handover",
-        suggestionText: IMAGE_CARE_REPLY,
-      };
-    }
     return {
       status: "handover",
       reason: "rule_handover",
-      suggestionText: "这句话需要人工处理。系统没有生成要发给顾客的内容。",
+      suggestionText: handoverCareFallback({
+        customerText: text,
+        hasImageDescription: imageTurn,
+      }),
     };
   }
 
-  // 图片描述像破损/水洗标等售后画面：先安抚+请补拍，并转人工核对，AI 不定责。
-  if (imageTurn && (AFTERCARE_VISUAL.test(text) || CLAIM_DEMAND.test(text))) {
+  // 售后衣损/退赔表述（含纯文字）：先安抚，再转人工；AI 不定责。
+  if (isAftercareCustomerText(text) || (imageTurn && (AFTERCARE_VISUAL.test(text) || CLAIM_DEMAND.test(text)))) {
     if (input.modelConfigured && input.modelReply?.trim()) {
       const reply = scrubPlatformNames(input.modelReply).trim();
       if (reply && reply.length <= 500 && !/退款|赔偿|补偿|改价|\d+\s*元/.test(reply)) {
         return { status: "handover", reason: "image_aftercare", suggestionText: reply };
       }
     }
-    return { status: "handover", reason: "image_aftercare", suggestionText: IMAGE_CARE_REPLY };
+    return {
+      status: "handover",
+      reason: "image_aftercare",
+      suggestionText: handoverCareFallback({
+        customerText: text,
+        hasImageDescription: imageTurn,
+      }),
+    };
   }
 
   if (intent === "chitchat") {
@@ -189,7 +228,7 @@ export function planCustomerTurn(input: {
     return {
       status: "handover",
       reason: "model_unconfigured",
-      suggestionText: "模型还没配置，请人工回复。系统没有向顾客发送任何内容。",
+      suggestionText: CUSTOMER_CONFIRM,
     };
   }
 
@@ -211,7 +250,7 @@ export function planCustomerTurn(input: {
     return {
       status: "handover",
       reason: guarded.reason,
-      suggestionText: "模型草稿没有通过审核，请人工回复。系统没有发送这句草稿。",
+      suggestionText: CUSTOMER_CONFIRM,
     };
   }
   return { status: "suggestion", reason: "model", suggestionText: guarded.text };

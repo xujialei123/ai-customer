@@ -12,6 +12,9 @@ import {
   parsePlannerOutput,
   IMAGE_CARE_REPLY,
   guardOrderCustomerReply,
+  handoverCareFallback,
+  handoverCareSystemPrompt,
+  isInternalHandoverDraft,
   orderFactsForModel,
   orderRewriteSystemPrompt,
   planCustomerTurn,
@@ -409,13 +412,19 @@ export class MessageService {
         orderPlan = {
           status: "handover",
           reason: "planner_invalid",
-          suggestionText: "规划结果无法解析，请人工处理。系统没有向顾客发送内容。",
+          suggestionText: handoverCareFallback({
+            customerText,
+            hasImageDescription,
+          }),
         };
       } else if (!orderPlan && planner?.risk === "handover") {
         orderPlan = {
           status: "handover",
           reason: "planner_risk_handover",
-          suggestionText: "规划判定需要人工处理。系统没有生成要发给顾客的内容。",
+          suggestionText: handoverCareFallback({
+            customerText,
+            hasImageDescription,
+          }),
         };
       } else if (!orderPlan) {
         const lookup = mergeOrderLookup(regexLookup, planner?.order_slots);
@@ -578,8 +587,30 @@ export class MessageService {
       plan = {
         status: "handover",
         reason: reason && "reason" in reason ? `rule_${reason.reason}` : "rule_handover",
-        suggestionText: "规则命中，需要人工处理。系统没有生成要发给顾客的内容。",
+        suggestionText: handoverCareFallback({
+          customerText: customerTextForPlan,
+          hasImageDescription,
+        }),
       };
+    }
+
+    // 凡转人工：先用模型整理对客安抚话术（失败回退固定安抚），再出站、再建接管。
+    if (plan.status === "handover") {
+      const care = await this.composeHandoverCareReply({
+        brandId: conversation.brandId,
+        customerText: customerTextForPlan || message?.contentText || "",
+        fallback: isInternalHandoverDraft(plan.suggestionText)
+          ? handoverCareFallback({
+              customerText: customerTextForPlan || message?.contentText || "",
+              hasImageDescription,
+            })
+          : (plan.suggestionText ??
+            handoverCareFallback({
+              customerText: customerTextForPlan || message?.contentText || "",
+              hasImageDescription,
+            })),
+      });
+      plan = { ...plan, suggestionText: care };
     }
     const ruleTemplate = ruleHits.flatMap((hit) => hit.actions).find((action) => action.action === "use_template");
     if (!orderPlan && !ruleHandover && ruleTemplate && ruleTemplate.action === "use_template") {
@@ -625,8 +656,9 @@ export class MessageService {
           suggestionText: plan.suggestionText,
           wouldAutoSend:
             plan.status === "suggestion" ||
-            plan.reason === "knowledge_miss" ||
-            plan.reason === "knowledge_insufficient",
+            (plan.status === "handover" &&
+              Boolean(plan.suggestionText) &&
+              !isInternalHandoverDraft(plan.suggestionText)),
           promptVersionId,
           modelName,
           promptTokens,
@@ -641,8 +673,9 @@ export class MessageService {
           suggestionText: plan.suggestionText,
           wouldAutoSend:
             plan.status === "suggestion" ||
-            plan.reason === "knowledge_miss" ||
-            plan.reason === "knowledge_insufficient",
+            (plan.status === "handover" &&
+              Boolean(plan.suggestionText) &&
+              !isInternalHandoverDraft(plan.suggestionText)),
           promptVersionId,
           modelName,
           promptTokens,
@@ -652,12 +685,11 @@ export class MessageService {
         },
       });
     }
-    // 知识不足类：仅在仍是 ai 时先对客发「确认后回复」，再建 pending_human。
-    // 已待接管时不再重复发确认话术，只确保接管单还在。
+    // 转人工前先对客发安抚/确认；仅 ai 模式发（已 pending_human 不重复刷）。
     const speakThenHandover =
       plan.status === "handover" &&
-      (plan.reason === "knowledge_miss" || plan.reason === "knowledge_insufficient") &&
       Boolean(plan.suggestionText) &&
+      !isInternalHandoverDraft(plan.suggestionText) &&
       conversation.serviceMode === "ai";
     if (message && plan.status === "suggestion" && plan.suggestionText) {
       await this.enqueueWhitelistAutoSend({
@@ -841,6 +873,44 @@ export class MessageService {
         reason: "order_lookup_failed",
         suggestionText: "订单暂时查不到，请人工同事核实后再回复您。",
       };
+    }
+  }
+
+  /** 转人工前对客安抚：模型生成，失败用固定回退。 */
+  private async composeHandoverCareReply(input: {
+    brandId: string;
+    customerText: string;
+    fallback: string;
+  }): Promise<string> {
+    const fallback = scrubPlatformNames(input.fallback).trim() || IMAGE_CARE_REPLY;
+    const endpoint = await this.llm.resolve(input.brandId, "generator");
+    if (!endpoint.configured || !endpoint.apiKey || !endpoint.baseUrl || !endpoint.model) {
+      return fallback;
+    }
+    try {
+      const generated = await chatCompletion({
+        baseUrl: endpoint.baseUrl,
+        apiKey: endpoint.apiKey,
+        model: endpoint.model,
+        messages: [
+          { role: "system", content: handoverCareSystemPrompt() },
+          {
+            role: "user",
+            content: `顾客原话：\n${input.customerText.trim() || "（需要人工协助）"}\n\n请写对客安抚回复。`,
+          },
+        ],
+        maxTokens: 220,
+        temperature: 0.3,
+        timeoutMs: Math.min(endpoint.timeoutMs, 6_000),
+      });
+      const text = scrubPlatformNames(generated.text).trim();
+      if (!text || text.length > 500) return fallback;
+      if (/退款|赔偿|补偿|改价|\d+\s*元/.test(text)) return fallback;
+      if (isInternalHandoverDraft(text)) return fallback;
+      return text;
+    } catch (error) {
+      this.log.warn(`转人工安抚话术失败：${error instanceof Error ? error.message : "unknown"}`);
+      return fallback;
     }
   }
 

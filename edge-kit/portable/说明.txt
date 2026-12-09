@@ -13,7 +13,8 @@
 1. 解压到固定目录，例如 D:\aic-edge-win 或 F:\aic-edge-win
    - 必须整包解压，目录里应有 apps\、packages\、pnpm-workspace.yaml、scripts\
    - 不要只拷几个 .bat；也不要直接解压到 D:\、C:\ 盘符根目录
-   - 解压后打开该文件夹，确认能看到 apps\rpa-worker
+   - 文件夹名不要带括号/多余空格（不要用「aic-edge-win (2)」这种 Windows 自动改名）
+   - 解压后打开该文件夹，确认能看到 apps\rpa-worker、pnpm-workspace.yaml
 2. 打开管理端 → 边端 → 签发令牌（只显示一次，立刻复制）
 3. 在该文件夹内双击「首次配置.bat」或「1-setup.bat」
    - 应依次出现 [1/4]…[3/4]，然后用中文询问「云端地址」「注册令牌」

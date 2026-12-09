@@ -42,12 +42,18 @@ export type { AiReplyAudience } from "./ai-reply";
 export { aiAutoReplyEligible, normalizeReplyName, replyNameListed } from "./ai-reply";
 export type { CustomerIntent, TurnPlan, UtteranceKind } from "./suggest-turn";
 export {
+  AFTERCARE_CARE_REPLY,
+  CUSTOMER_CONFIRM,
   IMAGE_CARE_REPLY,
   asksPriceOrFee,
   asksSla,
   classifyCustomerIntent,
   classifyCustomerUtterance,
   guardModelReply,
+  handoverCareFallback,
+  handoverCareSystemPrompt,
+  isAftercareCustomerText,
+  isInternalHandoverDraft,
   planCustomerTurn,
   scrubPlatformNames,
 } from "./suggest-turn";

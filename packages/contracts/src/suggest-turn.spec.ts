@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  AFTERCARE_CARE_REPLY,
+  CUSTOMER_CONFIRM,
   IMAGE_CARE_REPLY,
   classifyCustomerIntent,
   guardModelReply,
@@ -73,6 +75,7 @@ test("日常问候不转人工；明确要人工才转", () => {
   const human = planCustomerTurn({ ...base, customerText: "转人工" });
   assert.equal(human.status, "handover");
   assert.equal(human.reason, "rule_handover");
+  assert.equal(human.suggestionText, CUSTOMER_CONFIRM);
 });
 
 test("咨询无模型时转人工；闲聊无模型仍短回", () => {
@@ -82,6 +85,7 @@ test("咨询无模型时转人工；闲聊无模型仍短回", () => {
     customerText: "门店位置在哪里",
   });
   assert.equal(missing.reason, "model_unconfigured");
+  assert.equal(missing.suggestionText, CUSTOMER_CONFIRM);
   const chat = planCustomerTurn({ ...base, customerText: "人呢" });
   assert.equal(chat.status, "suggestion");
   assert.match(chat.suggestionText ?? "", /在的/);
@@ -164,6 +168,17 @@ test("图片描述像破损/水洗标时安抚并转人工，不定损", () => {
   assert.equal(plan.suggestionText, IMAGE_CARE_REPLY);
   assert.match(plan.suggestionText ?? "", /补拍|水洗标|抱歉/);
   assert.doesNotMatch(plan.suggestionText ?? "", /赔偿|退款|定损/);
+});
+
+test("纯文字衣损也先安抚再转人工", () => {
+  const plan = planCustomerTurn({
+    ...base,
+    customerText: "我的衣服被洗碎了怎么办",
+  });
+  assert.equal(plan.status, "handover");
+  assert.equal(plan.reason, "image_aftercare");
+  assert.equal(plan.suggestionText, AFTERCARE_CARE_REPLY);
+  assert.match(plan.suggestionText ?? "", /抱歉|同事/);
 });
 
 test("带图售后可用模型安抚话术，但仍 handover；含赔偿金额的草稿丢弃", () => {
