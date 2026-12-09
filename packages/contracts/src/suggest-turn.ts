@@ -33,6 +33,13 @@ const EXPLICIT_HUMAN = /转人工|人工客服|找人工|真人|不要机器人|
 const MODEL_CANT = /我需要向人工同事确认后回复您|向人工同事确认|无法从(?:已发布)?知识/;
 const CUSTOMER_CONFIRM =
   "您好，这个问题我需要向人工同事确认后回复您。";
+/** 看图后的安抚 + 引导补拍；不定损，可同步转人工。 */
+export const IMAGE_CARE_REPLY =
+  "抱歉给您带来不便。我已收到您发来的照片，会转给同事尽快核对。为方便处理，如方便请再补拍一张清晰的水洗标或问题部位特写。";
+const IMAGE_DESC_MARK = /\[顾客图片描述\]/;
+const AFTERCARE_VISUAL =
+  /破损|污渍|发黄|发黑|褪色|缩水|开线|拉链|掉色|磨损|水洗标|标签|吊牌|纽扣|损坏|脏|霉|虫蛀|变形/;
+const CLAIM_DEMAND = /退款|赔偿|补偿|赔钱|全额退|要说法|投诉|报警|消协|媒体/;
 
 export function asksPriceOrFee(text: string): boolean {
   return PRICE_ASK.test(text.trim());
@@ -95,6 +102,8 @@ export function planCustomerTurn(input: {
    * 明确 handover 仍以词表/红线为准，不能被规划器压过。
    */
   intentOverride?: CustomerIntent | null;
+  /** 本轮已对顾客图片做过视觉描述（文案里通常带 [顾客图片描述]）。 */
+  hasImageDescription?: boolean;
 }): TurnPlan {
   if (input.serviceMode !== "ai" && input.serviceMode !== "pending_human") {
     return { status: "skipped", reason: "not_ai", suggestionText: null };
@@ -112,13 +121,33 @@ export function planCustomerTurn(input: {
         ? input.intentOverride
         : classified;
   const hasKnowledge = Boolean(input.hasKnowledgeEvidence);
+  const imageTurn = Boolean(input.hasImageDescription) || IMAGE_DESC_MARK.test(text);
 
   if (intent === "handover") {
+    // 带图的转人工/退赔诉求：安抚并请补拍，不定损。
+    if (imageTurn) {
+      return {
+        status: "handover",
+        reason: "rule_handover",
+        suggestionText: IMAGE_CARE_REPLY,
+      };
+    }
     return {
       status: "handover",
       reason: "rule_handover",
       suggestionText: "这句话需要人工处理。系统没有生成要发给顾客的内容。",
     };
+  }
+
+  // 图片描述像破损/水洗标等售后画面：先安抚+请补拍，并转人工核对，AI 不定责。
+  if (imageTurn && (AFTERCARE_VISUAL.test(text) || CLAIM_DEMAND.test(text))) {
+    if (input.modelConfigured && input.modelReply?.trim()) {
+      const reply = scrubPlatformNames(input.modelReply).trim();
+      if (reply && reply.length <= 500 && !/退款|赔偿|补偿|改价|\d+\s*元/.test(reply)) {
+        return { status: "handover", reason: "image_aftercare", suggestionText: reply };
+      }
+    }
+    return { status: "handover", reason: "image_aftercare", suggestionText: IMAGE_CARE_REPLY };
   }
 
   if (intent === "chitchat") {

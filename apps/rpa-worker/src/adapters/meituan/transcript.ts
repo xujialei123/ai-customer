@@ -13,6 +13,8 @@ export interface VisibleBubble {
   timeText: string;
   text: string;
   avatarUrl: string;
+  /** 气泡内容图（非头像）。有图无字时按 image 入库。 */
+  mediaUrl?: string;
 }
 
 export interface IngressDraft {
@@ -24,9 +26,10 @@ export interface IngressDraft {
   nickname: string;
   direction: "in" | "out";
   senderType: "customer" | "human";
-  messageType: "text" | "order_card";
+  messageType: "text" | "order_card" | "image";
   contentText: string;
   receivedAt: string;
+  mediaUrl?: string;
 }
 
 /** 左侧顾客头像路径里的 u 开头编号是平台用户号。没有它时只能按昵称暂记，不能当成已确认客户。 */
@@ -126,14 +129,16 @@ export function decideMeituanOpen(input: {
   return { open: null, reason: "没有可点的未读/待回复", pending };
 }
 
-/** 只保留有正文、有消息编号的气泡，并按气泡上的时间从旧到新排。 */
+/** 只保留有正文或内容图、且有消息编号的气泡，并按气泡上的时间从旧到新排。 */
 export function meituanIngressItems(input: {
   bubbles: VisibleBubble[];
   now: Date;
 }): IngressDraft[] {
   const usable = input.bubbles.filter((bubble) => {
     if (!bubble.messageId || bubble.messageId.startsWith("sep_")) return false;
-    return normalizeBubbleText(bubble.text).length > 0;
+    const text = normalizeBubbleText(bubble.text);
+    const media = (bubble.mediaUrl || "").trim();
+    return text.length > 0 || media.length > 0;
   });
   const leftNames = new Set(usable.filter((bubble) => bubble.side === "left").map((bubble) => bubble.nickname.trim()).filter(Boolean));
   if (leftNames.size !== 1) return [];
@@ -149,7 +154,11 @@ export function meituanIngressItems(input: {
     if (seen.has(entry.bubble.messageId)) continue;
     seen.add(entry.bubble.messageId);
     const text = normalizeBubbleText(entry.bubble.text);
+    const mediaUrl = (entry.bubble.mediaUrl || "").trim() || undefined;
     const inbound = entry.bubble.side === "left";
+    let messageType: IngressDraft["messageType"] = "text";
+    if (/订单编号|订单号/.test(text)) messageType = "order_card";
+    else if (!text && mediaUrl) messageType = "image";
     items.push({
       clientItemId: entry.bubble.messageId,
       platformMessageId: entry.bubble.messageId,
@@ -159,12 +168,30 @@ export function meituanIngressItems(input: {
       nickname: customerName,
       direction: inbound ? "in" : "out",
       senderType: inbound ? "customer" : "human",
-      messageType: /订单编号|订单号/.test(text) ? "order_card" : "text",
-      contentText: text.slice(0, 2000),
+      messageType,
+      contentText: (text || (mediaUrl ? "【图片】" : "")).slice(0, 2000),
       receivedAt: entry.at.toISOString(),
+      mediaUrl,
     });
   }
   return items;
+}
+
+/** 从气泡 DOM 候选图里挑内容图，排除头像与 data URI。可供单测。 */
+export function pickBubbleMediaUrl(input: {
+  imageSrcs: string[];
+  avatarUrl?: string;
+}): string {
+  const avatar = (input.avatarUrl || "").trim();
+  for (const raw of input.imageSrcs) {
+    const src = raw.trim();
+    if (!src || src.startsWith("data:")) continue;
+    if (avatar && src === avatar) continue;
+    if (/\/avatar\//i.test(src)) continue;
+    if (!/^https?:\/\//i.test(src)) continue;
+    return src;
+  }
+  return "";
 }
 
 /** 气泡原文里的「已读」是回执，不是顾客说的话。 */

@@ -270,6 +270,7 @@ export async function postMeituanMessages(input: {
           sender_type: item.senderType,
           message_type: item.messageType,
           content_text: item.contentText,
+          media_url: item.mediaUrl || null,
           received_at: item.receivedAt,
         })),
       }),

@@ -10,14 +10,21 @@
 - 能访问云端管理地址（如 http://主机:8088）
 
 第一次
-1. 解压到固定目录，例如 F:\aic-edge-win
+1. 解压到固定目录，例如 D:\aic-edge-win 或 F:\aic-edge-win
+   - 必须整包解压，目录里应有 apps\、packages\、pnpm-workspace.yaml、scripts\
+   - 不要只拷几个 .bat；也不要直接解压到 D:\、C:\ 盘符根目录
+   - 解压后打开该文件夹，确认能看到 apps\rpa-worker
 2. 打开管理端 → 边端 → 签发令牌（只显示一次，立刻复制）
-3. 双击「首次配置.bat」或「1-setup.bat」
+3. 在该文件夹内双击「首次配置.bat」或「1-setup.bat」
    - 按提示输入云端地址（管理端打开地址，如 http://主机:8088）
    - 粘贴刚才的注册令牌
    - 若尚未安装依赖，脚本会自动 pnpm install
 4. 在弹出的 Chrome 里登录经营宝 / 来客（测试号）
 5. 再双击「启动边端.bat」或「2-start.bat」
+
+若启动报 No projects matched the filters / missing apps\rpa-worker：
+说明当前目录不是完整边端包（常见：解压到了盘符根目录，或缺了 apps 文件夹）。
+请重新下载 zip，解压到独立文件夹后再跑 1-setup / 2-start。
 
 说明：黑窗口英文提示是为了避免 Windows 批处理中文乱码；
 首次配置会用 Node 弹出中文提问（云端地址 / 注册令牌）。

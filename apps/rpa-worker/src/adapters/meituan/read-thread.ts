@@ -60,9 +60,27 @@ function readOpenThread(): VisibleBubble[] {
     const timeText = (wrapper.querySelector(".message-formattime")?.textContent || "").trim();
     const text = (element.querySelector("[data-card-content='true']")?.textContent || "").trim();
     const avatarUrl = (wrapper.querySelector("img") as HTMLImageElement | null)?.src || "";
-    bubbles.push({ messageId, side, nickname, timeText, text, avatarUrl });
+    const imageSrcs = Array.from(element.querySelectorAll("img"))
+      .map((img) => (img as HTMLImageElement).currentSrc || (img as HTMLImageElement).src || "")
+      .filter(Boolean);
+    const mediaUrl = pickContentImage(imageSrcs, avatarUrl);
+    bubbles.push({ messageId, side, nickname, timeText, text, avatarUrl, mediaUrl });
   }
   return bubbles;
+}
+
+/** 页面 evaluate 内不能引用外部模块，规则与 pickBubbleMediaUrl 保持一致。 */
+function pickContentImage(imageSrcs: string[], avatarUrl: string): string {
+  const avatar = (avatarUrl || "").trim();
+  for (const raw of imageSrcs) {
+    const src = raw.trim();
+    if (!src || src.startsWith("data:")) continue;
+    if (avatar && src === avatar) continue;
+    if (/\/avatar\//i.test(src)) continue;
+    if (!/^https?:\/\//i.test(src)) continue;
+    return src;
+  }
+  return "";
 }
 
 function clickSessionName(name: string): boolean {

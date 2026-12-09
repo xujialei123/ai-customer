@@ -1,7 +1,7 @@
 /**
  * 自动回复范围。
  * 白名单是试运行开关：只让点名的昵称进入 AI。全部客户才不看名单。
- * 拉黑和没有文字的附件仍然不进 AI。
+ * 拉黑和不透明附件（无字且无可用图片 URL）仍然不进 AI。
  */
 
 export type AiReplyAudience = "all" | "whitelist";

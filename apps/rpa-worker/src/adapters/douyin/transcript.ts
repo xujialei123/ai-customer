@@ -13,6 +13,7 @@ export interface DouyinBubble {
   side: "left" | "right";
   text: string;
   timeText: string;
+  mediaUrl?: string;
 }
 
 /** 页面没有平台消息号时，用内容做稳定编号。滚动换了一批气泡后，相同正文的次序可能变，所以不主动来回滚动。 */
@@ -22,8 +23,9 @@ export function douyinMessageId(parts: {
   timeText: string;
   text: string;
   occurrence: number;
+  mediaUrl?: string;
 }): string {
-  const raw = [parts.customer, parts.side, parts.timeText, parts.text, String(parts.occurrence)].join("|");
+  const raw = [parts.customer, parts.side, parts.timeText, parts.text, parts.mediaUrl ?? "", String(parts.occurrence)].join("|");
   return `dy:${createHash("sha256").update(raw).digest("hex").slice(0, 24)}`;
 }
 
@@ -39,12 +41,16 @@ export function douyinIngressItems(input: {
   const customer = input.customer.trim();
   if (!customer || isDouyinListNoise(customer)) return [];
   const usable = input.bubbles
-    .map((bubble) => ({ ...bubble, text: bubble.text.replace(/\s+/g, " ").trim() }))
-    .filter((bubble) => bubble.text && !bubble.text.includes("该消息已被撤回"));
+    .map((bubble) => ({
+      ...bubble,
+      text: bubble.text.replace(/\s+/g, " ").trim(),
+      mediaUrl: (bubble.mediaUrl || "").trim(),
+    }))
+    .filter((bubble) => (bubble.text || bubble.mediaUrl) && !bubble.text.includes("该消息已被撤回"));
   const seen = new Map<string, number>();
   const staged: { item: IngressDraft; index: number }[] = [];
   usable.forEach((bubble, index) => {
-    const key = `${bubble.side}|${bubble.timeText}|${bubble.text}`;
+    const key = `${bubble.side}|${bubble.timeText}|${bubble.text}|${bubble.mediaUrl}`;
     const occurrence = (seen.get(key) ?? 0) + 1;
     seen.set(key, occurrence);
     const messageId = douyinMessageId({
@@ -52,9 +58,13 @@ export function douyinIngressItems(input: {
       side: bubble.side,
       timeText: bubble.timeText,
       text: bubble.text,
+      mediaUrl: bubble.mediaUrl,
       occurrence,
     });
     const inbound = bubble.side === "left";
+    let messageType: IngressDraft["messageType"] = "text";
+    if (/订单编号|订单号/.test(bubble.text)) messageType = "order_card";
+    else if (!bubble.text && bubble.mediaUrl) messageType = "image";
     staged.push({
       index,
       item: {
@@ -66,9 +76,10 @@ export function douyinIngressItems(input: {
         nickname: customer,
         direction: inbound ? "in" : "out",
         senderType: inbound ? "customer" : "human",
-        messageType: /订单编号|订单号/.test(bubble.text) ? "order_card" : "text",
-        contentText: bubble.text.slice(0, 2000),
+        messageType,
+        contentText: (bubble.text || (bubble.mediaUrl ? "【图片】" : "")).slice(0, 2000),
         receivedAt: receivedAtFromDouyin(bubble.timeText, input.now).toISOString(),
+        mediaUrl: bubble.mediaUrl || undefined,
       },
     });
   });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  IMAGE_CARE_REPLY,
   classifyCustomerIntent,
   guardModelReply,
   planCustomerTurn,
@@ -150,4 +151,39 @@ test("对客文案擦掉美团抖音等平台名", () => {
   const guarded = guardModelReply("请到美团下单", base);
   assert.equal(guarded.ok, true);
   if (guarded.ok) assert.equal(guarded.text.includes("美团"), false);
+});
+
+test("图片描述像破损/水洗标时安抚并转人工，不定损", () => {
+  const plan = planCustomerTurn({
+    ...base,
+    customerText: "[顾客图片描述] 衣袖有明显破损和污渍，可见水洗标",
+    hasImageDescription: true,
+  });
+  assert.equal(plan.status, "handover");
+  assert.equal(plan.reason, "image_aftercare");
+  assert.equal(plan.suggestionText, IMAGE_CARE_REPLY);
+  assert.match(plan.suggestionText ?? "", /补拍|水洗标|抱歉/);
+  assert.doesNotMatch(plan.suggestionText ?? "", /赔偿|退款|定损/);
+});
+
+test("带图售后可用模型安抚话术，但仍 handover；含赔偿金额的草稿丢弃", () => {
+  const soft = planCustomerTurn({
+    ...base,
+    customerText: "[顾客图片描述] 外套拉链处磨损",
+    hasImageDescription: true,
+    modelConfigured: true,
+    modelReply: "抱歉给您带来不便，已转同事核对；方便的话再拍一张拉链特写。",
+  });
+  assert.equal(soft.status, "handover");
+  assert.equal(soft.reason, "image_aftercare");
+  assert.match(soft.suggestionText ?? "", /拉链特写/);
+  const money = planCustomerTurn({
+    ...base,
+    customerText: "[顾客图片描述] 污渍比较明显，我要赔偿",
+    hasImageDescription: true,
+    modelConfigured: true,
+    modelReply: "建议赔偿 50 元。",
+  });
+  assert.equal(money.status, "handover");
+  assert.equal(money.suggestionText, IMAGE_CARE_REPLY);
 });

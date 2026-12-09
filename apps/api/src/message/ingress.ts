@@ -13,6 +13,8 @@ export interface IngressItem {
   senderType: "customer" | "ai" | "human" | "system_template" | "platform_system";
   messageType: string;
   contentText?: string | null;
+  /** 顾客发来的图片等可访问 URL；有值时图片可进 vision，不再当 opaque。 */
+  mediaUrl?: string | null;
   receivedAt: Date;
   platformSentAt?: Date | null;
 }
@@ -88,7 +90,7 @@ async function acceptOne(
       await leaveUnlisted(tx, account.id, item.platformConversationKey);
       return { clientItemId: item.clientItemId, outcome: "skipped", reason: "not_on_whitelist" };
     }
-    const opaque = isOpaque(item.messageType, item.contentText);
+    const opaque = isOpaque(item.messageType, item.contentText, item.mediaUrl);
     const eligible = aiAutoReplyEligible({
       audience: policy.audience,
       names: policy.names,
@@ -161,7 +163,10 @@ async function acceptOne(
       };
     }
 
-    const summary = item.contentText?.trim().slice(0, 80);
+    const mediaUrl = item.mediaUrl?.trim() || "";
+    const summary =
+      item.contentText?.trim().slice(0, 80) ||
+      (item.messageType === "image" || mediaUrl ? "【图片】" : undefined);
     const bumped = await tx.conversation.update({
       where: { id: conversation.id },
       data: {
@@ -192,6 +197,7 @@ async function acceptOne(
         platformSentAt: item.platformSentAt,
         receivedAt: item.receivedAt,
         identityConfidence: identity.confidence,
+        rawPayload: mediaUrl ? ({ media_url: mediaUrl } as Prisma.InputJsonObject) : undefined,
         traceId,
       },
     });
@@ -492,10 +498,19 @@ function takeoverReason(item: IngressItem, customerStatus: string): string {
   return "unknown_message";
 }
 
-/** 没有文字的图片、视频、文件不能交给模型猜。系统提示和表情不算。 */
-function isOpaque(messageType: string, text?: string | null): boolean {
-  if (messageType === "system" || messageType === "text" || messageType === "emoji" || messageType === "order_card") return false;
-  return !text?.trim();
+/**
+ * 没有文字且没有可访问图片 URL 的附件不能交给模型瞎猜。
+ * 有 mediaUrl 的图片可走 vision；系统提示和表情不算 opaque。
+ */
+function isOpaque(messageType: string, text?: string | null, mediaUrl?: string | null): boolean {
+  if (messageType === "system" || messageType === "text" || messageType === "emoji" || messageType === "order_card") {
+    return false;
+  }
+  if ((messageType === "image" || messageType === "unknown") && mediaUrl?.trim()) return false;
+  // 仅「【图片】」占位不算有正文
+  const plain = text?.trim() ?? "";
+  if (plain && plain !== "【图片】") return false;
+  return true;
 }
 
 /** 业务事件不挂消息外键，方便以后按日统计时消息已经归档。 */

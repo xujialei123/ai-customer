@@ -141,6 +141,112 @@ export function applyOrderDetail(order: SpokenOrder, detail: YlLaundryOrderRow):
   return { ...order, orderedAt };
 }
 
+/**
+ * 查单结果的固定回退话术（字段拼接）。
+ * 对客优先走模型整理；整理失败或未过门闸时才用这段。
+ */
+export function spokenOrderFallbackText(grade: OrderGrade): string {
+  if (grade.outcome === "full") {
+    const parts = [
+      grade.order.orderNo ? `洗衣单 ${grade.order.orderNo}` : "该洗衣单",
+      `当前状态：${grade.order.statusName}`,
+    ];
+    if (grade.order.amount) {
+      parts.push(
+        grade.order.amountKind === "paid"
+          ? `实付金额：${grade.order.amount}`
+          : `订单金额：${grade.order.amount}`,
+      );
+    }
+    if (grade.order.storeName) parts.push(`取衣门店：${grade.order.storeName}`);
+    if (grade.order.orderedAt) parts.push(`下单时间：${grade.order.orderedAt}`);
+    return `${parts.join("，")}。`;
+  }
+  if (grade.outcome === "progress_only") {
+    return `当前进度：${grade.order.statusName}。如需查看完整单号和金额，请再补充洗衣单号后 4 位。`;
+  }
+  if (grade.outcome === "need_suffix") return grade.message;
+  return grade.message;
+}
+
+/** 交给生成模型的查单事实块；禁止模型编造未出现的字段。 */
+export function orderFactsForModel(grade: Extract<OrderGrade, { outcome: "full" | "progress_only" }>): string {
+  const order = grade.order;
+  const lines = [
+    `结果类型：${grade.outcome === "full" ? "完整可说" : "仅进度（勿透露完整单号与金额）"}`,
+    `状态名（须原文复述）：${order.statusName}`,
+  ];
+  if (order.orderNo) lines.push(`洗衣单号：${order.orderNo}`);
+  if (order.amount) {
+    lines.push(
+      order.amountKind === "paid" ? `实付金额：${order.amount}` : `订单金额：${order.amount}`,
+    );
+  }
+  if (order.storeName) lines.push(`取衣门店：${order.storeName}`);
+  if (order.orderedAt) lines.push(`下单时间：${order.orderedAt}`);
+  if (order.clothingCount != null) lines.push(`件数：${order.clothingCount}`);
+  return lines.join("\n");
+}
+
+export function orderRewriteSystemPrompt(): string {
+  return [
+    "你是洗衣品牌客服。下面「查单事实」来自只读订单接口，是本轮唯一依据。",
+    "请用自然、礼貌的一两句中文回复顾客，把事实说清楚；不要像报表一样罗列字段名。",
+    "状态必须使用事实里的状态名原文，不要改成「洗好了」「可以取衣」等推断。",
+    "金额、单号、门店、下单时间只能使用事实里出现的值；事实没有的字段不要提。",
+    "禁止承诺退款、赔偿、改价；禁止出现「美团」「抖音」「点评」等平台名。",
+    "若结果类型是仅进度：只说进度，并请顾客补充单号后 4 位；不要编造单号或金额。",
+  ].join("\n");
+}
+
+/**
+ * 审核模型整理后的查单回复：状态名须在文中；金额数字须能对上事实。
+ */
+export function guardOrderCustomerReply(
+  reply: string,
+  order: SpokenOrder,
+): { ok: true; text: string } | { ok: false; reason: string } {
+  const text = reply
+    .normalize("NFKC")
+    .replace(/美团|抖音|点评/g, "线上渠道")
+    .trim();
+  if (!text || text.length > 500) return { ok: false, reason: "guard_length" };
+  if (/美团|抖音|点评|Meituan|Douyin/i.test(text)) return { ok: false, reason: "guard_platform" };
+  if (/退款|赔偿|补偿|改价/.test(text)) return { ok: false, reason: "guard_promise" };
+  if (!text.includes(order.statusName)) return { ok: false, reason: "guard_order_status" };
+
+  if (order.amount) {
+    const allowed = amountDigits(order.amount);
+    for (const hit of text.matchAll(/(\d+(?:\.\d+)?)\s*元/g)) {
+      if (amountDigits(hit[1]) !== allowed) return { ok: false, reason: "guard_order_amount" };
+    }
+  } else if (/\d+\s*元/.test(text)) {
+    return { ok: false, reason: "guard_order_amount" };
+  }
+
+  if (!order.orderNo) {
+    // 仅进度：禁止把看起来像完整单号的串说出去
+    if (/\b(?:yl_[A-Za-z0-9]+|LY\d{6,})\b/i.test(text)) {
+      return { ok: false, reason: "guard_order_no" };
+    }
+  } else if (/\b(?:yl_[A-Za-z0-9]+|LY\d{6,})\b/i.test(text)) {
+    const mentioned = text.match(/\b(?:yl_[A-Za-z0-9]+|LY\d{6,})\b/gi) ?? [];
+    if (mentioned.some((item) => item.toLowerCase() !== order.orderNo!.toLowerCase())) {
+      return { ok: false, reason: "guard_order_no" };
+    }
+  }
+
+  return { ok: true, text };
+}
+
+function amountDigits(raw: string): string {
+  const match = String(raw).match(/\d+(?:\.\d+)?/);
+  if (!match) return "";
+  const num = Number(match[0]);
+  if (!Number.isFinite(num)) return match[0];
+  return String(num);
+}
+
 /** 空金额不当成 0，避免把没返回的价格说成免费。 */
 function present(value: string | number | null | undefined): string | null {
   if (value === null || value === undefined || value === "") return null;

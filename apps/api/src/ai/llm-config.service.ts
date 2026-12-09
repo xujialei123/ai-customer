@@ -7,7 +7,7 @@ import { AppEnv } from "../config/env";
 import { ReplyPolicyService } from "../settings/reply-policy.service";
 import { chatCompletion, embedTexts } from "./openai-compat";
 
-export const LLM_PURPOSES = ["planner", "generator", "embedding", "rerank", "summary"] as const;
+export const LLM_PURPOSES = ["planner", "generator", "vision", "embedding", "rerank", "summary"] as const;
 export type LlmPurpose = (typeof LLM_PURPOSES)[number];
 
 export interface ResolvedLlmEndpoint {
@@ -275,12 +275,15 @@ export class LlmConfigService {
 
   /**
    * 运行时解析：库内默认模型优先，否则回退环境变量。
-   * planner 若未单独配置，回退到 generator（含 env），避免没配规划模型就不能查单。
+   * planner / vision / summary 若未单独配置，回退到 generator（含 env）。
    */
-  async resolve(brandId: string, purpose: "generator" | "embedding" | "planner"): Promise<ResolvedLlmEndpoint> {
+  async resolve(
+    brandId: string,
+    purpose: "generator" | "embedding" | "planner" | "vision" | "summary",
+  ): Promise<ResolvedLlmEndpoint> {
     const fromDb = await this.resolveFromDatabase(brandId, purpose);
     if (fromDb) return fromDb;
-    if (purpose === "planner") {
+    if (purpose === "planner" || purpose === "vision" || purpose === "summary") {
       const generatorDb = await this.resolveFromDatabase(brandId, "generator");
       if (generatorDb) return generatorDb;
       return this.envFallback("generator");
@@ -290,7 +293,7 @@ export class LlmConfigService {
 
   private async resolveFromDatabase(
     brandId: string,
-    purpose: "generator" | "embedding" | "planner",
+    purpose: "generator" | "embedding" | "planner" | "vision" | "summary",
   ): Promise<ResolvedLlmEndpoint | null> {
     const row = await this.prisma.llmModel.findFirst({
       where: {

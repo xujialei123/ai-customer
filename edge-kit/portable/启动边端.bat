@@ -40,6 +40,27 @@ if errorlevel 1 (
   goto END
 )
 
+if not exist "pnpm-workspace.yaml" (
+  echo [ERROR] Incomplete edge kit: missing pnpm-workspace.yaml
+  echo Extract the FULL zip into a folder like D:\aic-edge-win
+  echo Do NOT only copy the .bat files, and avoid putting files at D:\ root.
+  echo Current folder: %CD%
+  goto END
+)
+
+if not exist "apps\rpa-worker\package.json" (
+  echo [ERROR] Incomplete edge kit: missing apps\rpa-worker
+  echo Re-download from Admin - Edge, extract the whole zip to one folder,
+  echo then run 1-setup.bat / 2-start.bat inside that folder.
+  echo Current folder: %CD%
+  goto END
+)
+
+if /I "%CD%"=="%~d0\" (
+  echo [WARN] Edge kit is at drive root %CD%
+  echo Prefer a dedicated folder such as %~d0aic-edge-win
+)
+
 if not exist "node_modules\" (
   echo [ERROR] Missing node_modules. Run 1-setup.bat first.
   goto END

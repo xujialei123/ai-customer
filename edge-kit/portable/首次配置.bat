@@ -16,6 +16,26 @@ if errorlevel 1 (
   goto END
 )
 
+if not exist "pnpm-workspace.yaml" (
+  echo [ERROR] Incomplete edge kit: missing pnpm-workspace.yaml
+  echo Extract the FULL zip into a folder like D:\aic-edge-win ^(not D:\ root^).
+  echo Current folder: %CD%
+  goto END
+)
+
+if not exist "apps\rpa-worker\package.json" (
+  echo [ERROR] Incomplete edge kit: missing apps\rpa-worker
+  echo Re-download from Admin - Edge and extract the whole package.
+  echo Current folder: %CD%
+  goto END
+)
+
+if not exist "scripts\edge-first-setup.mjs" (
+  echo [ERROR] Incomplete edge kit: missing scripts\edge-first-setup.mjs
+  echo Current folder: %CD%
+  goto END
+)
+
 node scripts\edge-first-setup.mjs
 if errorlevel 1 goto END
 

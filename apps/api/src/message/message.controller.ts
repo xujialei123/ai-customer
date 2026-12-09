@@ -21,6 +21,7 @@ const ingressSchema = z.object({
     sender_type: z.enum(["customer", "ai", "human", "system_template", "platform_system"]),
     message_type: z.enum(["text", "image", "video", "file", "emoji", "system", "order_card", "unknown"]),
     content_text: z.string().max(2000).nullable().optional(),
+    media_url: z.string().url().max(2000).nullable().optional(),
     received_at: z.string().datetime().optional(),
   })).min(1).max(20),
 }).strict();
@@ -167,6 +168,7 @@ export class MessageController {
         senderType: item.sender_type,
         messageType: item.message_type,
         contentText: item.content_text,
+        mediaUrl: item.media_url,
         receivedAt: item.received_at ? new Date(item.received_at) : new Date(),
       })),
       request.traceId,

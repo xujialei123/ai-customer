@@ -17,7 +17,7 @@
         <li>解压目录双击 <strong>1-setup.bat</strong>（或「首次配置.bat」）：填云端地址（本站）和令牌；首次会自动装依赖。</li>
         <li>以后每天双击 <strong>2-start.bat</strong>；卡住用 <strong>4-restart.bat</strong>；只关边端用 <strong>3-stop.bat</strong>。</li>
         <li>Chrome 里保持经营宝/来客已登录。</li>
-        <li>完整管理员说明见侧栏 <router-link to="/guide">使用引导</router-link>。</li>
+        <li>完整管理员说明见侧栏 <router-link class="guide-link" to="/guide">使用引导</router-link>。</li>
       </ol>
       <p class="hint">
         边端必须在能打开平台客服页的那台 Windows 上跑，不能在纯网页里远程启动。
@@ -25,41 +25,73 @@
       </p>
     </section>
 
-    <section class="page-card">
-    <el-table :data="rows" empty-text="没有边端">
-      <el-table-column prop="name" label="名称" width="120" />
-      <el-table-column label="状态" width="90">
-        <template #default="{ row }">{{ statusText(row.status) }}</template>
-      </el-table-column>
-      <el-table-column label="Chrome" width="90">
-        <template #default="{ row }">{{ row.chrome_connected ? "可连" : "未连" }}</template>
-      </el-table-column>
-      <el-table-column label="美团" width="110">
-        <template #default="{ row }">{{ pageText(row.meituan_page) }}</template>
-      </el-table-column>
-      <el-table-column label="抖音" width="110">
-        <template #default="{ row }">{{ pageText(row.douyin_page) }}</template>
-      </el-table-column>
-      <el-table-column label="指纹命中" min-width="140">
-        <template #default="{ row }">{{ (row.detected_platforms ?? []).join("、") || "—" }}</template>
-      </el-table-column>
-      <el-table-column label="未知主机" min-width="140">
-        <template #default="{ row }">{{ (row.unknown_tab_hosts ?? []).join("、") || "—" }}</template>
-      </el-table-column>
-      <el-table-column prop="patrol_reason" label="本轮" />
-      <el-table-column label="" width="140">
-        <template #default="{ row }">
-          <el-button v-if="canWrite && row.role === 'active' && row.status !== 'disabled'" link @click="issue(row.id)">签发令牌</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <section class="page-card table-card">
+      <el-table :data="rows" empty-text="没有边端">
+        <el-table-column prop="name" label="名称" width="120" />
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <span class="status-pill" :data-status="row.status">{{ statusText(row.status) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="Chrome" width="90">
+          <template #default="{ row }">{{ row.chrome_connected ? "可连" : "未连" }}</template>
+        </el-table-column>
+        <el-table-column label="美团" width="110">
+          <template #default="{ row }">{{ pageText(row.meituan_page) }}</template>
+        </el-table-column>
+        <el-table-column label="抖音" width="110">
+          <template #default="{ row }">{{ pageText(row.douyin_page) }}</template>
+        </el-table-column>
+        <el-table-column label="指纹命中" min-width="140">
+          <template #default="{ row }">{{ (row.detected_platforms ?? []).join("、") || "—" }}</template>
+        </el-table-column>
+        <el-table-column label="未知主机" min-width="140">
+          <template #default="{ row }">{{ (row.unknown_tab_hosts ?? []).join("、") || "—" }}</template>
+        </el-table-column>
+        <el-table-column prop="patrol_reason" label="本轮" min-width="180" show-overflow-tooltip />
+        <el-table-column label="操作" width="120" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              v-if="canWrite && row.role === 'active' && row.status !== 'disabled'"
+              type="primary"
+              link
+              :loading="issuingId === row.id"
+              @click="issue(row.id)"
+            >
+              签发令牌
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </section>
+
+    <el-dialog
+      v-model="tokenDialog.visible"
+      title="边端注册令牌"
+      width="560px"
+      align-center
+      destroy-on-close
+      :close-on-click-modal="false"
+    >
+      <p class="token-warn">只显示这一次。请马上复制到客服机，不要发到群里，也不要写入仓库。</p>
+      <div class="token-box">
+        <code class="token-value">{{ tokenDialog.token }}</code>
+        <el-button type="primary" :disabled="!tokenDialog.token" @click="copyToken">复制令牌</el-button>
+      </div>
+      <p class="token-hint">
+        到客服机解压目录双击「首次配置.bat」（或 1-setup.bat），按提示粘贴云端地址和此令牌。
+      </p>
+      <template #footer>
+        <el-button @click="tokenDialog.visible = false">关闭</el-button>
+        <el-button type="primary" :disabled="!tokenDialog.token" @click="copyToken">复制令牌</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
+import { ElMessage } from "element-plus";
 import { accessToken, api } from "../api";
 import { useSession } from "../session";
 
@@ -81,6 +113,11 @@ const canRead = computed(() => session.permissions.includes("rpa.read"));
 const canWrite = computed(() => session.permissions.includes("rpa.write"));
 const rows = ref<WorkerRow[]>([]);
 const downloading = ref(false);
+const issuingId = ref("");
+const tokenDialog = reactive({
+  visible: false,
+  token: "",
+});
 let timer = 0;
 
 async function load(): Promise<void> {
@@ -122,11 +159,42 @@ async function downloadKit(): Promise<void> {
 }
 
 async function issue(id: string): Promise<void> {
-  const result = await api<{ registration_token: string }>(`/api/v1/rpa/workers/${id}/enrollment`, { method: "POST" });
-  await ElMessageBox.alert(
-    `注册令牌只显示这一次：\n\n${result.registration_token}\n\n请到客服机解压目录双击「首次配置.bat」（或 1-setup.bat），按提示粘贴云端地址和此令牌。不要发到群里、不要写入仓库。`,
-    "边端注册令牌",
-  );
+  if (issuingId.value) return;
+  issuingId.value = id;
+  try {
+    const result = await api<{ registration_token: string }>(`/api/v1/rpa/workers/${id}/enrollment`, {
+      method: "POST",
+    });
+    tokenDialog.token = result.registration_token;
+    tokenDialog.visible = true;
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "签发失败");
+  } finally {
+    issuingId.value = "";
+  }
+}
+
+async function copyToken(): Promise<void> {
+  const token = tokenDialog.token.trim();
+  if (!token) return;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(token);
+    } else {
+      const area = document.createElement("textarea");
+      area.value = token;
+      area.setAttribute("readonly", "true");
+      area.style.position = "fixed";
+      area.style.left = "-9999px";
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    ElMessage.success("令牌已复制");
+  } catch {
+    ElMessage.error("复制失败，请手动选中令牌复制");
+  }
 }
 
 function statusText(status: string): string {
@@ -150,41 +218,121 @@ onUnmounted(() => window.clearInterval(timer));
 </script>
 
 <style scoped>
-.page-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 16px;
-}
 .section-title {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 650;
+  color: var(--text-primary);
 }
+
 .page-card + .page-card {
   margin-top: 16px;
 }
+
+.table-card {
+  padding: 12px 16px 16px;
+}
+
 .guide-list {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   padding-left: 1.25rem;
-  color: #344054;
+  color: var(--text-primary);
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.65;
 }
+
 .guide-list li {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
+
 .guide-list code,
 .hint code {
   font-size: 12px;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: 4px;
-  background: #f2f4f7;
+  background: var(--bg-muted);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
 }
+
+.guide-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .hint {
   margin: 0;
-  color: #667085;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-muted);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #f3f4f6;
+  color: #4b5563;
+}
+
+.status-pill[data-status="online"] {
+  background: #ecfdf3;
+  color: #067647;
+}
+
+.status-pill[data-status="disabled"] {
+  background: #fef3f2;
+  color: #b42318;
+}
+
+.token-warn {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.token-box {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-muted);
+}
+
+.token-value {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: #fff;
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  word-break: break-all;
+  color: var(--text-primary);
+}
+
+.token-hint {
+  margin: 12px 0 0;
+  color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.55;
 }

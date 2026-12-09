@@ -19,6 +19,7 @@ import { OrderController } from "./order/order.controller";
 import { OrderClient, OrderService } from "./order/order.service";
 import { MessageController } from "./message/message.controller";
 import { MessageService } from "./message/message.service";
+import { ContextSummaryService } from "./message/context-summary.service";
 import { RpaController } from "./rpa/rpa.controller";
 import { RpaService } from "./rpa/rpa.service";
 import { ReplyPolicyController } from "./settings/reply-policy.controller";
@@ -79,6 +80,7 @@ import { RecordingService } from "./platform-recording/recording.service";
     OrderClient,
     OrderService,
     MessageService,
+    ContextSummaryService,
     RpaService,
     ReplyPolicyService,
     HandoverWordService,

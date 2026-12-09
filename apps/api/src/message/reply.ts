@@ -436,12 +436,12 @@ const PENDING_DELIVERY = ["pending", "sending", "claiming"];
  * 只关闭全程 AI、最后一条出站已送达、安静满 30 分钟、且没有未完成人工任务的会话。
  * 最后一条是人工发出的不关。关闭失败不挡队列。
  */
-export async function closeIdleAiConversations(db: PrismaClient, brandId: string, now = new Date()): Promise<number> {
+export async function closeIdleAiConversations(db: PrismaClient, brandId: string, now = new Date()): Promise<string[]> {
   const rows = await db.conversation.findMany({
     where: { brandId, lifecycle: "open", serviceMode: "ai", lastInboundAt: { not: null } },
     select: { id: true, version: true, serviceMode: true, lifecycle: true, lastInboundAt: true },
   });
-  let closed = 0;
+  const closedIds: string[] = [];
   for (const row of rows) {
     const [logs, lastOutbound, openTasks, pendingMessages, pendingTasks, lastRun] = await Promise.all([
       db.conversationStateLog.findMany({ where: { conversationId: row.id }, select: { toMode: true } }),
@@ -484,9 +484,9 @@ export async function closeIdleAiConversations(db: PrismaClient, brandId: string
         reasonCode: "ai_idle_timeout",
       },
     });
-    closed += 1;
+    closedIds.push(row.id);
   }
-  return closed;
+  return closedIds;
 }
 
 /**

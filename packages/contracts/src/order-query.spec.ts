@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyOrderDetail, extractOrderLookup, gradeLaundryOrders, type YlLaundryOrderRow } from "./order-query";
+import {
+  applyOrderDetail,
+  extractOrderLookup,
+  gradeLaundryOrders,
+  guardOrderCustomerReply,
+  orderFactsForModel,
+  spokenOrderFallbackText,
+  type YlLaundryOrderRow,
+} from "./order-query";
 
 const rows: YlLaundryOrderRow[] = [
   {
@@ -96,4 +104,21 @@ test("详情只补下单时间，不改列表已定字段", () => {
   assert.equal(enriched.orderedAt, "2026-12-04 08:57:45");
   assert.equal(enriched.statusName, "清洗中");
   assert.equal(enriched.amount, "88.00");
+});
+
+test("查单对客回复须复述状态名，金额只能对上事实", () => {
+  const grade = gradeLaundryOrders(rows, { key: "laundry_order_no", orderNo: "LY20260001" });
+  assert.equal(grade.outcome, "full");
+  if (grade.outcome !== "full") return;
+  const ok = guardOrderCustomerReply(
+    "您好，洗衣单 LY20260001 目前是清洗中，实付 88.00 元。",
+    grade.order,
+  );
+  assert.equal(ok.ok, true);
+  const badAmount = guardOrderCustomerReply("清洗中，一共 50 元。", grade.order);
+  assert.equal(badAmount.ok, false);
+  const badStatus = guardOrderCustomerReply("已经洗好了，可以取衣。", grade.order);
+  assert.equal(badStatus.ok, false);
+  assert.match(orderFactsForModel(grade), /状态名/);
+  assert.match(spokenOrderFallbackText(grade), /清洗中/);
 });

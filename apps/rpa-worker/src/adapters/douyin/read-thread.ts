@@ -42,7 +42,19 @@ function readOpenThread(): DouyinThread {
       const raw = info instanceof HTMLElement ? info.innerText : info?.textContent || "";
       text = raw.replace(staff, "").trim();
     }
-    bubbles.push({ side, text, timeText: timeText || lastTime });
+    const imageSrcs = Array.from(element.querySelectorAll("img"))
+      .map((img) => (img as HTMLImageElement).currentSrc || (img as HTMLImageElement).src || "")
+      .filter(Boolean);
+    let mediaUrl = "";
+    for (const raw of imageSrcs) {
+      const src = raw.trim();
+      if (!src || src.startsWith("data:")) continue;
+      if (/avatar|head|profile/i.test(src)) continue;
+      if (!/^https?:\/\//i.test(src)) continue;
+      mediaUrl = src;
+      break;
+    }
+    bubbles.push({ side, text, timeText: timeText || lastTime, mediaUrl });
   }
   return { customer, bubbles };
 }

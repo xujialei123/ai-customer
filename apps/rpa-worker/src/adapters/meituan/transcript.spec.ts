@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { customerIdentity, decideMeituanOpen, meituanIngressItems, nextMeituanOpen, receivedAtFromMeituan, type VisibleBubble } from "./transcript";
+import {
+  customerIdentity,
+  decideMeituanOpen,
+  meituanIngressItems,
+  nextMeituanOpen,
+  pickBubbleMediaUrl,
+  receivedAtFromMeituan,
+  type VisibleBubble,
+} from "./transcript";
 
 const now = new Date("2026-11-27T08:50:00.000Z");
 
@@ -131,6 +139,32 @@ test("白名单外的待回复不点开，冷却没到也不点", () => {
   });
   assert.equal(skipped.open, null);
   assert.match(skipped.reason, /白名单/);
+});
+
+test("气泡采图排除头像与 data URI，保留内容图 URL", () => {
+  const avatar = "https://img.meituan.net/avatar/u34088abc.jpg";
+  assert.equal(
+    pickBubbleMediaUrl({
+      imageSrcs: [avatar, "data:image/png;base64,aaa", "https://p0.meituan.net/msg/cloth123.jpg"],
+      avatarUrl: avatar,
+    }),
+    "https://p0.meituan.net/msg/cloth123.jpg",
+  );
+  assert.equal(pickBubbleMediaUrl({ imageSrcs: [avatar], avatarUrl: avatar }), "");
+});
+
+test("无字有图入库为 image，并带 mediaUrl", () => {
+  const bubbles: VisibleBubble[] = [
+    {
+      ...bubble("9", "left", "16:50:01", ""),
+      mediaUrl: "https://p0.meituan.net/msg/stain.jpg",
+    },
+  ];
+  const items = meituanIngressItems({ bubbles, now });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].messageType, "image");
+  assert.equal(items[0].mediaUrl, "https://p0.meituan.net/msg/stain.jpg");
+  assert.equal(items[0].contentText, "【图片】");
 });
 
 function bubble(messageId: string, side: "left" | "right", timeText: string, text: string): VisibleBubble {

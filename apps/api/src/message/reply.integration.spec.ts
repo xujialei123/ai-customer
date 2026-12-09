@@ -357,7 +357,7 @@ test("全程 AI 且出站已送达才在 30 分钟后关闭，人工回复的不
       data: { conversationId: failId, triggerMessageId: failInbound.id, status: "failed", reason: "order_lookup_failed" },
     });
     const closed = await closeIdleAiConversations(prisma, brand.id);
-    assert.equal(closed, 2);
+    assert.equal(closed.length, 2);
     const ok = await prisma.conversation.findUnique({ where: { id: okId } });
     const human = await prisma.conversation.findUnique({ where: { id: humanId } });
     const fresh = await prisma.conversation.findUnique({ where: { id: freshId } });
@@ -376,7 +376,7 @@ test("全程 AI 且出站已送达才在 30 分钟后关闭，人工回复的不
     const live = await prisma.conversation.findMany({ where: { id: { in: liveIds } } });
     assert.equal(live.every((row) => row.lifecycle === "open"), true);
     const again = await closeIdleAiConversations(prisma, brand.id);
-    assert.equal(again, 0);
+    assert.equal(again.length, 0);
   } finally {
     if (accountId) {
       await prisma.rpaTask.deleteMany({ where: { platformAccountId: accountId } });

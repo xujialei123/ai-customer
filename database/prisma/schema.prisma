@@ -604,6 +604,10 @@ model Conversation {
   lastMessageAt           DateTime?                @map("last_message_at") @db.Timestamptz(6)
   lastInboundAt           DateTime?                @map("last_inbound_at") @db.Timestamptz(6)
   summaryText             String?                  @map("summary_text")
+  /// AI 滚动上下文摘要（压缩更早历史）；不等于列表预览 summary_text。
+  contextSummary          String?                  @map("context_summary")
+  contextSummaryThruSeq   BigInt?                  @map("context_summary_thru_seq")
+  contextSummaryAt        DateTime?                @map("context_summary_at") @db.Timestamptz(6)
   createdAt               DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
   brand                   Brand                    @relation(fields: [brandId], references: [id])
