@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { WECOM_COOLDOWN_MS, wecomAccepted, wecomNoticeBody } from "@aic/contracts";
 
@@ -14,6 +15,8 @@ export interface WecomEnqueueInput {
   cooldownMs?: number;
   /** 管理端地址。链接里只有会话编号，不放令牌。 */
   workspaceBase?: string;
+  /** 顾客入站图 URL；markdown 放链接，并尽量再发一条企微 image。 */
+  mediaUrl?: string | null;
   /** 异常通知自带正文。不传就用接管模板。 */
   markdown?: string;
   /** 留空就只记账。测试不传真实地址。 */
@@ -35,6 +38,7 @@ export interface WecomEnqueueResult {
  */
 export async function enqueueWecomNotice(db: PrismaClient, input: WecomEnqueueInput): Promise<WecomEnqueueResult> {
   const now = input.now ?? new Date();
+  const mediaUrl = input.mediaUrl?.trim() || "";
   const markdown = input.markdown ?? wecomNoticeBody({
     platform: input.platform,
     reason: input.reason,
@@ -42,6 +46,7 @@ export async function enqueueWecomNotice(db: PrismaClient, input: WecomEnqueueIn
     nickname: input.nickname,
     conversationId: input.conversationId,
     workspaceBase: input.workspaceBase,
+    imageUrl: mediaUrl || null,
   });
   const recent = await db.notification.findFirst({
     where: {
@@ -71,6 +76,7 @@ export async function enqueueWecomNotice(db: PrismaClient, input: WecomEnqueueIn
           reason: input.reason,
           nickname_initial: initial,
           markdown,
+          ...(mediaUrl ? { media_url: mediaUrl } : {}),
         },
       },
     });
@@ -100,6 +106,10 @@ export async function enqueueWecomNotice(db: PrismaClient, input: WecomEnqueueIn
     ? String((response as { errcode?: unknown }).errcode)
     : null;
   await finish(db, createdId, status, code);
+  // 图失败不影响接管通知本身；企微 image 需服务端拉图转 base64。
+  if (status === "sent" && mediaUrl && !input.send) {
+    await postWecomImageFromUrl(webhook, mediaUrl).catch(() => null);
+  }
   return { status, markdown };
 }
 
@@ -189,6 +199,43 @@ export async function postWecom(url: string, markdown: string): Promise<unknown>
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ msgtype: "markdown", markdown: { content: markdown } }),
     signal: AbortSignal.timeout(5000),
+  });
+  const text = await response.text();
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return { errcode: response.status || -1 };
+  }
+}
+
+/**
+ * 企微群机器人 image：需原图 JPG/PNG、≤2MB、base64 + md5。
+ * 平台图链若防盗链/过期会失败，调用方应忽略错误。
+ */
+export async function postWecomImageFromUrl(webhook: string, imageUrl: string): Promise<unknown> {
+  const src = imageUrl.trim();
+  if (!/^https?:\/\//i.test(src)) return { errcode: -1, errmsg: "invalid_image_url" };
+  const downloaded = await fetch(src, {
+    method: "GET",
+    headers: { Accept: "image/*,*/*" },
+    signal: AbortSignal.timeout(8_000),
+    redirect: "follow",
+  });
+  if (!downloaded.ok) return { errcode: downloaded.status || -1, errmsg: "image_fetch_failed" };
+  const buf = Buffer.from(await downloaded.arrayBuffer());
+  if (buf.length === 0 || buf.length > 2 * 1024 * 1024) {
+    return { errcode: -1, errmsg: "image_size" };
+  }
+  const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const isJpg = buf[0] === 0xff && buf[1] === 0xd8;
+  if (!isPng && !isJpg) return { errcode: -1, errmsg: "image_format" };
+  const md5 = createHash("md5").update(buf).digest("hex");
+  const base64 = buf.toString("base64");
+  const response = await fetch(webhook, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ msgtype: "image", image: { base64, md5 } }),
+    signal: AbortSignal.timeout(8_000),
   });
   const text = await response.text();
   try {

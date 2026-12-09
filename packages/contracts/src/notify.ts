@@ -12,10 +12,16 @@ export function wecomNoticeBody(input: {
   nickname: string;
   conversationId?: string;
   workspaceBase?: string;
+  /** 顾客入站图公开 URL；markdown 只放可点链接，真正出图另走 image 消息。 */
+  imageUrl?: string | null;
 }): string {
   const initial = [...input.nickname.trim()][0] ?? "客";
   const summary = input.summary.replace(/\d{6,}/g, "").trim().slice(0, 80);
   const lines = ["客服升级人工", `平台：${input.platform}`, `原因：${input.reason}`, `客户：${initial}*`, `摘要：${summary}`];
+  const image = input.imageUrl?.trim() ?? "";
+  if (image && /^https?:\/\//i.test(image)) {
+    lines.push(`[查看顾客图片](${image})`);
+  }
   const base = input.workspaceBase?.trim().replace(/\/$/, "");
   if (base && input.conversationId) {
     // 企微 markdown 用 [文字](url) 才会显示成可点链接；不带登录令牌。

@@ -40,7 +40,20 @@
               <time v-if="item.received_at" class="when">{{ formatMessageTime(item.received_at) }}</time>
               {{ senderName(item.sender_type) }}
             </span>
-            <p>{{ item.content_text || "（无文字）" }}</p>
+            <el-image
+              v-if="item.media_url"
+              class="bubble-image"
+              :src="item.media_url"
+              :preview-src-list="[item.media_url]"
+              fit="cover"
+              hide-on-click-modal
+            >
+              <template #error>
+                <div class="bubble-image-error">图片无法加载（链接可能已失效）</div>
+              </template>
+            </el-image>
+            <p v-if="bubbleText(item)">{{ bubbleText(item) }}</p>
+            <p v-else-if="!item.media_url" class="empty">（无文字）</p>
             <span v-if="item.direction === 'out'" class="status">{{ deliveryName(item.delivery_status) }}</span>
           </div>
         </div>
@@ -146,7 +159,9 @@ interface ChatMessage {
   id: string;
   direction: string;
   sender_type: string;
+  message_type?: string;
   content_text: string | null;
+  media_url?: string | null;
   delivery_status: string;
   received_at?: string;
 }
@@ -444,6 +459,14 @@ function formatMessageTime(iso: string): string {
   return `${at.getFullYear()}-${month}-${day} ${hh}:${mm}`;
 }
 
+/** 有图时占位「【图片】」不必再重复显示。 */
+function bubbleText(item: ChatMessage): string {
+  const text = (item.content_text ?? "").trim();
+  if (!text) return "";
+  if (item.media_url && (text === "【图片】" || text === "[图片]")) return "";
+  return text;
+}
+
 /** 出站状态。没在平台上确认到气泡之前，不显示成已送达。 */
 function deliveryName(status: string): string {
   if (status === "sent") return "已在平台确认";
@@ -604,9 +627,33 @@ onUnmounted(() => realtime.close());
   white-space: pre-wrap;
   word-break: break-word;
 }
+.bubble-image {
+  display: block;
+  width: min(220px, 70vw);
+  max-height: 280px;
+  margin: 6px 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f1f5f9;
+  cursor: zoom-in;
+}
+.bubble-image :deep(img) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.bubble-image-error {
+  padding: 16px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
 .bubble.out {
   margin-left: auto;
   text-align: right;
+}
+.bubble.out .bubble-image {
+  margin-left: auto;
 }
 .who,
 .status {

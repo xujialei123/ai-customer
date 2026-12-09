@@ -17,7 +17,19 @@
       <el-table-column prop="seq" label="序号" width="80" />
       <el-table-column prop="direction" label="方向" width="80" />
       <el-table-column prop="sender_type" label="发送方" width="140" />
-      <el-table-column prop="content_text" label="内容" />
+      <el-table-column label="内容" min-width="240">
+        <template #default="{ row }">
+          <el-image
+            v-if="row.media_url"
+            :src="row.media_url"
+            :preview-src-list="[row.media_url]"
+            style="width: 72px; height: 72px; border-radius: 6px"
+            fit="cover"
+          />
+          <span v-if="row.content_text && row.content_text !== '【图片】'">{{ row.content_text }}</span>
+          <span v-else-if="!row.media_url">{{ row.content_text || "—" }}</span>
+        </template>
+      </el-table-column>
     </el-table>
   </div>
 </template>
@@ -41,7 +53,9 @@ const detail = ref<{
   reopen_policy: string;
   lifecycle: string;
 } | null>(null);
-const messages = ref<{ seq: number; direction: string; sender_type: string; content_text: string | null }[]>([]);
+const messages = ref<
+  { seq: number; direction: string; sender_type: string; content_text: string | null; media_url?: string | null }[]
+>([]);
 
 async function load(): Promise<void> {
   const id = String(route.params.id);

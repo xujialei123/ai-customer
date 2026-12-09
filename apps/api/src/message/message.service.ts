@@ -1074,6 +1074,10 @@ export class MessageService {
       opened.notifyKind === "created"
         ? `takeover:${opened.taskId}:created`
         : `takeover:${opened.taskId}:need:${input.messageId}`;
+    const trigger = await this.prisma.message.findUnique({
+      where: { id: input.messageId },
+      select: { rawPayload: true },
+    });
     await enqueueWecomNotice(this.prisma, {
       brandId: input.brandId,
       conversationId: input.conversationId,
@@ -1086,6 +1090,7 @@ export class MessageService {
       nickname: input.nickname,
       workspaceBase: this.env.corsOrigin,
       webhookUrl: this.env.wecomWebhookUrl,
+      mediaUrl: mediaUrlFromPayload(trigger?.rawPayload) || null,
     });
   }
 
@@ -1198,6 +1203,7 @@ export class MessageService {
         sender_type: row.senderType,
         message_type: row.messageType,
         content_text: row.contentText,
+        media_url: mediaUrlFromPayload(row.rawPayload) || null,
         delivery_status: row.deliveryStatus,
         received_at: row.receivedAt,
       })),

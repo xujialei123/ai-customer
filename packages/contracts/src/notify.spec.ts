@@ -45,6 +45,17 @@ test("工作台链接只带会话编号，不带登录令牌", () => {
   assert.equal(body.includes("13800138000"), false);
 });
 
+test("有顾客图片时 markdown 附可点链接", () => {
+  const body = wecomNoticeBody({
+    platform: "抖音",
+    reason: "售后",
+    nickname: "客",
+    summary: "衣服破了",
+    imageUrl: "https://cdn.example.com/cloth.jpg",
+  });
+  assert.match(body, /\[查看顾客图片\]\(https:\/\/cdn\.example\.com\/cloth\.jpg\)/);
+});
+
 test("停用和没有心跳的边端不开离线异常", () => {
   const now = new Date("2026-11-28T04:00:00.000Z");
   const stale = new Date(now.getTime() - 3 * 60 * 1000);
