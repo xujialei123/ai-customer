@@ -4,11 +4,13 @@
       <div class="brand">
         <span class="mark">AIC</span>
         <div>
-          <h1>品牌客服</h1>
-          <p>统一客服管理后台。门店没有单独登录入口。</p>
+          <h1>AI 客服工作台</h1>
         </div>
       </div>
       <el-form class="form" label-position="top" @submit.prevent="submit">
+        <el-form-item label="租户代码">
+          <el-input v-model="tenantCode" size="large" placeholder="现有账号可留空" />
+        </el-form-item>
         <el-form-item label="邮箱">
           <el-input v-model="email" size="large" autocomplete="username" />
         </el-form-item>
@@ -30,6 +32,7 @@ import { api, saveSession } from "../api";
 
 const router = useRouter();
 const route = useRoute();
+const tenantCode = ref("");
 const email = ref("");
 const password = ref("");
 const loading = ref(false);
@@ -56,7 +59,11 @@ async function submit(): Promise<void> {
   try {
     const result = await api<{ access_token: string; refresh_token: string }>("/api/v1/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email: email.value, password: password.value }),
+      body: JSON.stringify({
+        tenant_code: tenantCode.value.trim() || undefined,
+        email: email.value,
+        password: password.value,
+      }),
     });
     saveSession(result.access_token, result.refresh_token);
     await router.push(nextPath());

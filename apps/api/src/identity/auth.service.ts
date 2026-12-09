@@ -19,9 +19,14 @@ export class AuthService {
     @Inject(AppEnv) private readonly env: AppEnv,
   ) {}
 
-  async login(email: string, password: string, ip: string | undefined) {
+  async login(email: string, password: string, ip: string | undefined, tenantCode = "default") {
     this.requireSecrets();
-    const user = await this.prisma.user.findFirst({ where: { email: email.toLowerCase() } });
+    const user = await this.prisma.user.findFirst({
+      where: {
+        email: email.toLowerCase(),
+        brand: { code: tenantCode, status: "active" },
+      },
+    });
     if (!user) {
       throw new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", "邮箱或密码错误");
     }
@@ -44,9 +49,14 @@ export class AuthService {
   async refresh(refreshToken: string) {
     this.requireSecrets();
     const payload = this.readRefresh(refreshToken);
-    const stored = await this.prisma.refreshToken.findUnique({ where: { id: payload.jti } });
+    const stored = await this.prisma.refreshToken.findUnique({
+      where: { id: payload.jti },
+      include: { user: { include: { brand: true } } },
+    });
     const hashValue = sha256(refreshToken);
-    if (!stored || stored.revokedAt || stored.expiresAt.getTime() < Date.now() || stored.tokenHash !== hashValue) {
+    if (!stored || stored.userId !== payload.sub || stored.revokedAt ||
+      stored.expiresAt.getTime() < Date.now() || stored.tokenHash !== hashValue ||
+      stored.user.status !== "active" || stored.user.brand.status !== "active") {
       throw new ApiException(HttpStatus.UNAUTHORIZED, "unauthorized", "登录已失效");
     }
     await this.prisma.refreshToken.update({ where: { id: stored.id }, data: { revokedAt: new Date() } });
@@ -69,7 +79,7 @@ export class AuthService {
     });
     if (!user) throw new ApiException(HttpStatus.UNAUTHORIZED, "unauthorized", "请先登录");
     const permissions = new Set<PermissionCode>();
-    const roles = user.roles.map((link) => {
+    const roles = user.roles.filter((link) => link.role.brandId === user.brandId).map((link) => {
       for (const item of link.role.permissions) permissions.add(item.permission.code as PermissionCode);
       return { code: link.role.code, name: link.role.name };
     });

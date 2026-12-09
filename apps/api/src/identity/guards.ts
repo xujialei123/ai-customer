@@ -46,13 +46,14 @@ export class AuthGuard implements CanActivate {
     // 权限以数据库为准。停用用户或刚收回的角色，不用等访问令牌过期。
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      include: { roles: { include: { role: { include: { permissions: { include: { permission: true } } } } } } },
+      include: { brand: true, roles: { include: { role: { include: { permissions: { include: { permission: true } } } } } } },
     });
-    if (!user || user.status !== "active") {
+    if (!user || user.status !== "active" || user.brand.status !== "active") {
       throw new ApiException(HttpStatus.UNAUTHORIZED, "unauthorized", "账号不可用");
     }
     const permissions = new Set<PermissionCode>();
     for (const link of user.roles) {
+      if (link.role.brandId !== user.brandId) continue;
       for (const item of link.role.permissions) {
         permissions.add(item.permission.code as PermissionCode);
       }

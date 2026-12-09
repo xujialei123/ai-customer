@@ -7,6 +7,7 @@ import { Inject, Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { verify } from "jsonwebtoken";
 import { WebSocketServer, type WebSocket } from "ws";
+import { z } from "zod";
 import { AppEnv } from "../config/env";
 import { PrismaService } from "../common/prisma.service";
 import { WsTicketService } from "../identity/ws-ticket.service";
@@ -62,6 +63,7 @@ export class WorkspaceGateway implements OnModuleDestroy {
     const url = new URL(request.url ?? "/", "http://localhost");
     const ticket = url.searchParams.get("ticket");
     let userId = "";
+    let ticketBrandId: string | undefined;
     if (ticket) {
       const consumed = await this.wsTickets.consume(ticket);
       if (!consumed) {
@@ -69,6 +71,7 @@ export class WorkspaceGateway implements OnModuleDestroy {
         return;
       }
       userId = consumed.userId;
+      ticketBrandId = consumed.brandId;
     } else {
       // 本地兼容：仍可用访问令牌。生产工作台应只走 ticket。
       const token = url.searchParams.get("token");
@@ -83,8 +86,9 @@ export class WorkspaceGateway implements OnModuleDestroy {
         return;
       }
     }
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || user.status !== "active") {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { brand: true } });
+    if (!user || user.status !== "active" || user.brand.status !== "active" ||
+      (ticketBrandId !== undefined && ticketBrandId !== user.brandId)) {
       socket.close(4401, "账号不可用");
       return;
     }
@@ -94,7 +98,7 @@ export class WorkspaceGateway implements OnModuleDestroy {
     const heartbeat = setInterval(() => {
       if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: "ping" }));
     }, 25000);
-    socket.on("message", (raw) => {
+    socket.on("message", async (raw) => {
       try {
         const body = JSON.parse(String(raw)) as { type?: string; conversation_id?: string };
         if (body.type === "pong" || body.type === "ping") {
@@ -102,8 +106,39 @@ export class WorkspaceGateway implements OnModuleDestroy {
           return;
         }
         if (body.type === "subscribe" && body.conversation_id) {
-          state.conversations.add(body.conversation_id);
-          socket.send(JSON.stringify({ type: "subscribed", conversation_id: body.conversation_id }));
+          const parsed = z.string().uuid().safeParse(body.conversation_id);
+          if (!parsed.success) return;
+          const conversation = await this.prisma.conversation.findFirst({
+            where: {
+              id: parsed.data,
+              brandId: state.brandId,
+              brand: {
+                status: "active",
+                users: {
+                  some: {
+                    id: state.userId,
+                    status: "active",
+                    roles: {
+                      some: {
+                        role: {
+                          brandId: state.brandId,
+                          permissions: { some: { permission: { code: "conversation.read" } } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            select: { id: true },
+          });
+          if (socket.readyState !== socket.OPEN) return;
+          if (!conversation) {
+            socket.send(JSON.stringify({ type: "subscription_denied", conversation_id: parsed.data }));
+            return;
+          }
+          state.conversations.add(conversation.id);
+          socket.send(JSON.stringify({ type: "subscribed", conversation_id: conversation.id }));
         }
         if (body.type === "unsubscribe" && body.conversation_id) {
           state.conversations.delete(body.conversation_id);

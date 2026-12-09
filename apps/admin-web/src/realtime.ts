@@ -7,6 +7,7 @@ export function connectWorkspaceSocket(input: {
 }): { subscribe: (conversationId: string) => void; close: () => void } {
   let socket: WebSocket | null = null;
   let closed = false;
+  let ready = false;
   let attempt = 0;
   let timer: number | undefined;
   const pending = new Set<string>();
@@ -29,10 +30,6 @@ export function connectWorkspaceSocket(input: {
     // 同源 /ws/：生产经 Nginx 反代到本机 3001；开发经 Vite proxy。不直连公网 3001。
     const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/?${query}`;
     socket = new WebSocket(url);
-    socket.addEventListener("open", () => {
-      attempt = 0;
-      for (const id of pending) socket?.send(JSON.stringify({ type: "subscribe", conversation_id: id }));
-    });
     socket.addEventListener("message", (event) => {
       try {
         const body = JSON.parse(String(event.data)) as { type?: string };
@@ -40,13 +37,19 @@ export function connectWorkspaceSocket(input: {
           socket?.send(JSON.stringify({ type: "pong" }));
           return;
         }
-        if (body.type === "ready") input.onReady?.();
+        if (body.type === "ready") {
+          ready = true;
+          attempt = 0;
+          for (const id of pending) socket?.send(JSON.stringify({ type: "subscribe", conversation_id: id }));
+          input.onReady?.();
+        }
         input.onMessage?.(body);
       } catch {
         // ignore
       }
     });
     socket.addEventListener("close", () => {
+      ready = false;
       if (closed) return;
       attempt += 1;
       const wait = Math.min(30_000, 1000 * 2 ** Math.min(attempt, 4));
@@ -60,7 +63,7 @@ export function connectWorkspaceSocket(input: {
   return {
     subscribe(conversationId: string) {
       pending.add(conversationId);
-      if (socket?.readyState === WebSocket.OPEN) {
+      if (ready && socket?.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: "subscribe", conversation_id: conversationId }));
       }
     },

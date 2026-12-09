@@ -7,6 +7,7 @@ import { assertRoleCodes, UserService } from "./user.service";
 import { WsTicketService } from "./ws-ticket.service";
 
 const loginSchema = z.object({
+  tenant_code: z.string().trim().min(1).optional(),
   email: z.string().email("邮箱格式不正确"),
   password: z.string().min(1, "请填写密码"),
 }).strict();
@@ -36,7 +37,7 @@ export class IdentityController {
   @Post("auth/login")
   login(@Body() body: unknown, @Req() request: Request) {
     const input = loginSchema.parse(body);
-    return this.auth.login(input.email, input.password, request.ip);
+    return this.auth.login(input.email, input.password, request.ip, input.tenant_code);
   }
 
   @Public()
