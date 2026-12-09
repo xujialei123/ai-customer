@@ -11,7 +11,9 @@
     <el-table :data="rows" empty-text="没有记录">
       <el-table-column prop="name" label="姓名" />
       <el-table-column prop="phone" label="电话" />
-      <el-table-column prop="status" label="状态" />
+      <el-table-column label="状态">
+        <template #default="{ row }">{{ statusLabel(row.status) }}</template>
+      </el-table-column>
     </el-table>
     </section>
     <el-dialog v-model="open" title="新建业务人员" width="420px">
@@ -31,6 +33,7 @@
 import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { api } from "../api";
+import { statusLabel } from "../labels";
 import { useSession } from "../session";
 
 const session = useSession();

@@ -29,6 +29,7 @@ model Brand {
   businessEvents       BusinessEvent[]
   rpaWorkers           RpaWorker[]
   aiReplyPolicy        AiReplyPolicy?
+  wecomSetting         WecomSetting?
   knowledgeDocuments   KnowledgeDocument[]
   handoverWordVersions HandoverWordVersion[]
   notifications        Notification[]
@@ -859,6 +860,17 @@ model RpaTask {
   @@index([status, createdAt])
   @@index([platformAccountId, status])
   @@map("rpa_tasks")
+}
+
+/// 值班群机器人 Webhook。密钥密文按品牌存；列表只回末四位。未配库内时回退环境变量 WECOM_WEBHOOK_URL。
+model WecomSetting {
+  brandId           String   @id @map("brand_id") @db.Uuid
+  webhookCiphertext String?  @map("webhook_ciphertext")
+  updatedBy         String?  @map("updated_by") @db.Uuid
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand             Brand    @relation(fields: [brandId], references: [id])
+
+  @@map("wecom_settings")
 }
 
 /// 试运行开关。whitelist 只让名单里的昵称进入 AI，名单外不入库也不转人工。all 才是全部客户。

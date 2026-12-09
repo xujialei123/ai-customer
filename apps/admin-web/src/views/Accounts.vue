@@ -36,7 +36,9 @@
       <el-table-column prop="platform_name" label="平台" width="100" />
       <el-table-column prop="name" label="显示名" />
       <el-table-column prop="external_account" label="平台标识" />
-      <el-table-column prop="automation_status" label="自动化" width="120" />
+      <el-table-column label="自动化" width="120">
+        <template #default="{ row }">{{ automationLabel(row.automation_status) }}</template>
+      </el-table-column>
       <el-table-column prop="status_reason" label="原因" min-width="160" />
       <el-table-column v-if="canOperate" label="操作" width="160" fixed="right">
         <template #default="{ row }">
@@ -106,6 +108,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { api } from "../api";
+import { automationLabel } from "../labels";
 import { useSession } from "../session";
 
 const session = useSession();

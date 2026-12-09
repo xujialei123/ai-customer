@@ -19,8 +19,15 @@
       <el-table-column prop="created_at" label="时间" width="180">
         <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
       </el-table-column>
-      <el-table-column prop="status" label="状态" width="100" />
-      <el-table-column prop="reason" label="原因" width="160" />
+      <el-table-column label="状态" width="100">
+        <template #default="{ row }">{{ aiRunStatusLabel(row.status) }}</template>
+      </el-table-column>
+      <el-table-column label="原因" min-width="160">
+        <template #default="{ row }">
+          <div>{{ aiRunReasonLabel(row.reason) }}</div>
+          <div v-if="aiRunReasonLabel(row.reason) !== row.reason" class="code-hint">{{ row.reason }}</div>
+        </template>
+      </el-table-column>
       <el-table-column prop="model_name" label="模型" width="160" />
       <el-table-column label="Token" width="120">
         <template #default="{ row }">{{ tokenText(row) }}</template>
@@ -34,7 +41,9 @@
 
     <el-drawer v-model="drawer" title="运行详情" size="420px">
       <template v-if="detail">
-        <p><strong>状态</strong> {{ detail.status }} / {{ detail.reason }}</p>
+        <p><strong>状态</strong> {{ aiRunStatusLabel(detail.status) }} / {{ aiRunReasonLabel(detail.reason) }}
+          <span class="code-hint">（{{ detail.status }} / {{ detail.reason }}）</span>
+        </p>
         <p><strong>模型</strong> {{ detail.model_name || "—" }}</p>
         <p><strong>Token</strong> {{ detail.prompt_tokens ?? "—" }} / {{ detail.completion_tokens ?? "—" }}</p>
         <p><strong>审核</strong> {{ JSON.stringify(detail.guard_result ?? {}) }}</p>
@@ -48,6 +57,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { api } from "../api";
+import { aiRunReasonLabel, aiRunStatusLabel } from "../labels";
 
 interface RunRow {
   id: string;
@@ -97,5 +107,6 @@ onMounted(() => load());
 <style scoped>
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .body { white-space: pre-wrap; background: var(--bg-muted); padding: 12px; border-radius: 8px; }
+.code-hint { font-size: 12px; color: var(--el-text-color-secondary); }
 </style>
 

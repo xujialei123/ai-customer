@@ -50,6 +50,7 @@
 import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { api } from "../api";
+import { platformLabel as platformName } from "../labels";
 import { useSession } from "../session";
 
 interface ProductRow {
@@ -103,12 +104,6 @@ async function approve(id: string): Promise<void> {
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "审核失败");
   }
-}
-
-function platformName(code: string): string {
-  if (code === "meituan") return "美团";
-  if (code === "douyin") return "抖音";
-  return code;
 }
 
 function reviewName(status: string): string {

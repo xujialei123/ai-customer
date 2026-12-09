@@ -9,9 +9,15 @@
     <section class="page-card">
       <el-table :data="rows" empty-text="没有记录" @row-click="open">
         <el-table-column prop="customer_name" label="客户" />
-        <el-table-column prop="platform_code" label="平台" width="100" />
-        <el-table-column prop="service_mode" label="模式" width="140" />
-        <el-table-column prop="identity_status" label="身份" width="140" />
+        <el-table-column label="平台" width="100">
+          <template #default="{ row }">{{ platformLabel(row.platform_code) }}</template>
+        </el-table-column>
+        <el-table-column label="模式" width="140">
+          <template #default="{ row }">{{ serviceModeLabel(row.service_mode) }}</template>
+        </el-table-column>
+        <el-table-column label="身份" width="140">
+          <template #default="{ row }">{{ identityLabel(row.identity_status) }}</template>
+        </el-table-column>
         <el-table-column prop="last_inbound_at" label="最近入站" />
       </el-table>
     </section>
@@ -22,6 +28,7 @@
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { api } from "../api";
+import { identityLabel, platformLabel, serviceModeLabel } from "../labels";
 
 interface Row {
   id: string;

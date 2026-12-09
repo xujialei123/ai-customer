@@ -158,6 +158,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import type { UploadFile } from "element-plus";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { api } from "../api";
+import { publishStatusLabel as statusLabel } from "../labels";
 import { useSession } from "../session";
 
 interface KnowledgeRow {
@@ -201,13 +202,6 @@ const editorOpen = ref(false);
 const saving = ref(false);
 const editingId = ref("");
 const editForm = ref({ title: "", category: "未分类", body: "" });
-
-function statusLabel(status: string): string {
-  if (status === "draft") return "草稿";
-  if (status === "published") return "已发布";
-  if (status === "superseded") return "已替换";
-  return status;
-}
 
 function formatTime(value: string): string {
   return new Date(value).toLocaleString("zh-CN", { hour12: false });

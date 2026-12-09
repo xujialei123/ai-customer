@@ -138,6 +138,12 @@ import { useRoute } from "vue-router";
 import { connectWorkspaceSocket } from "../realtime";
 import { ElMessage } from "element-plus";
 import { api } from "../api";
+import {
+  deliveryLabel,
+  platformLabel as platformName,
+  senderLabel as senderName,
+  serviceModeLabel as modeName,
+} from "../labels";
 import { useSession } from "../session";
 
 interface QueueItem {
@@ -415,32 +421,6 @@ async function searchOrder(): Promise<void> {
   }
 }
 
-/** 平台编码换成页面上的中文名。不认识的编码原样显示，避免悄悄写成美团。 */
-function platformName(code: string): string {
-  if (code === "meituan") return "美团";
-  if (code === "douyin") return "抖音";
-  return code;
-}
-
-/** 接待模式的中文。skipped 是名单外，不进入 AI 也不转人工。 */
-function modeName(mode: string): string {
-  if (mode === "pending_human") return "待接管";
-  if (mode === "human") return "人工";
-  if (mode === "ai") return "AI";
-  if (mode === "skipped") return "不处理";
-  return mode;
-}
-
-/** 气泡上的发送方。平台页面自己发出的和本系统客服分开，避免把回声当成人工回复。 */
-function senderName(sender: string): string {
-  if (sender === "customer") return "客户";
-  if (sender === "human") return "客服";
-  if (sender === "ai") return "AI";
-  if (sender === "system_template") return "系统";
-  if (sender === "platform_system") return "平台页面发出";
-  return sender;
-}
-
 /** 消息时间：当天只显示时分，跨天带月日。 */
 function formatMessageTime(iso: string): string {
   const at = new Date(iso);
@@ -467,14 +447,7 @@ function bubbleText(item: ChatMessage): string {
   return text;
 }
 
-/** 出站状态。没在平台上确认到气泡之前，不显示成已送达。 */
-function deliveryName(status: string): string {
-  if (status === "sent") return "已在平台确认";
-  if (status === "pending" || status === "claiming") return "待发送";
-  if (status === "unknown") return "未能确认";
-  if (status === "claim_failed") return "未确认到气泡";
-  return status;
-}
+const deliveryName = deliveryLabel;
 
 /** 企微等深链：/workspace?conversation=id。会话可能在「我的」而不在「待接管」。 */
 async function openFromQuery(): Promise<void> {

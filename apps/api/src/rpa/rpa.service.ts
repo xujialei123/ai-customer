@@ -10,6 +10,7 @@ import { AppEnv } from "../config/env";
 import { acceptIngressBatch, type IngressItem } from "../message/ingress";
 import { MessageService } from "../message/message.service";
 import { ReplyPolicyService } from "../settings/reply-policy.service";
+import { WecomSettingsService } from "../settings/wecom-settings.service";
 import { applyAck, applyClaim, ClaimRejected } from "./claim";
 import { openSendUnknownIncident, recordPlatformFaults, scanWorkerIncidents } from "../incident/scan";
 import { RecordingService } from "../platform-recording/recording.service";
@@ -42,6 +43,7 @@ export class RpaService {
     @Inject(MessageService) private readonly messages: MessageService,
     @Inject(RecordingService) private readonly recording: RecordingService,
     @Inject(ReplyPolicyService) private readonly replyPolicy: ReplyPolicyService,
+    @Inject(WecomSettingsService) private readonly wecom: WecomSettingsService,
     @Inject(AppEnv) private readonly env: AppEnv,
   ) {}
 
@@ -95,7 +97,11 @@ export class RpaService {
       }
     }
     // 边端页打开时顺手扫离线。停用的和从没心跳的不开单。
-    await scanWorkerIncidents(this.prisma, { brandId: actor.brandId, webhookUrl: process.env.WECOM_WEBHOOK_URL, now });
+    await scanWorkerIncidents(this.prisma, {
+      brandId: actor.brandId,
+      webhookUrl: await this.wecom.resolveForBrand(actor.brandId),
+      now,
+    });
     return { items: rows.map((row) => toWorker(row, now)) };
   }
 
@@ -202,7 +208,7 @@ export class RpaService {
       platforms: input.platforms,
       riskAccountIds: leases.filter((item) => item.outcome === "blocked").map((item) => item.account_id),
       now,
-      webhookUrl: process.env.WECOM_WEBHOOK_URL,
+      webhookUrl: await this.wecom.resolveForBrand(worker.brandId),
     });
     const accounts = await this.prisma.platformAccount.findMany({
       where: { brandId: worker.brandId },
@@ -362,7 +368,7 @@ export class RpaService {
           brandId: account.brandId,
           platformAccountId: account.id,
           accountName: account.name,
-          webhookUrl: process.env.WECOM_WEBHOOK_URL,
+          webhookUrl: await this.wecom.resolveForBrand(account.brandId),
         });
       }
     }

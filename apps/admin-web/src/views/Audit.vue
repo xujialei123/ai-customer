@@ -15,8 +15,12 @@
         <el-table-column label="操作人" width="140">
           <template #default="{ row }">{{ row.actor?.name ?? "系统" }}</template>
         </el-table-column>
-        <el-table-column prop="action" label="动作" width="160" />
-        <el-table-column prop="object_type" label="对象类型" width="140" />
+        <el-table-column label="动作" min-width="180">
+          <template #default="{ row }">{{ auditActionLabel(row.action) }}</template>
+        </el-table-column>
+        <el-table-column label="对象类型" min-width="160">
+          <template #default="{ row }">{{ auditObjectLabel(row.object_type) }}</template>
+        </el-table-column>
         <el-table-column prop="object_id" label="对象" />
       </el-table>
     </section>
@@ -26,6 +30,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { api } from "../api";
+import { auditActionLabel, auditObjectLabel } from "../labels";
 
 interface AuditRow {
   id: string;

@@ -154,7 +154,7 @@
     <section v-if="session" class="page-card">
       <h3 class="section-title">3. 采集进度</h3>
       <p class="hint">
-        状态：{{ session.status }} · 进度 {{ session.progress.filled }}/{{ session.progress.total }}
+        状态：{{ recordingStatusLabel(session.status) }} · 进度 {{ session.progress.filled }}/{{ session.progress.total }}
         · 必填{{ session.progress.required_done ? "已齐" : "未齐" }}。
         请只点当前提示的那一处；点完本页会自动刷新槽位选择器。
       </p>
@@ -192,7 +192,9 @@
       <el-table :data="packs" empty-text="还没有选择器包；完成上方采集并生成草稿后会出现在这里">
         <el-table-column prop="platform_name" label="平台" width="120" />
         <el-table-column prop="version_no" label="版本" width="70" />
-        <el-table-column prop="status" label="状态" width="100" />
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">{{ recordingStatusLabel(row.status) }}</template>
+        </el-table-column>
         <el-table-column label="试跑">
           <template #default="{ row }">{{ probeText(row.test_report) }}</template>
         </el-table-column>
@@ -223,6 +225,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { api } from "../api";
+import { recordingStatusLabel } from "../labels";
 
 interface SlotMeta {
   key: string;

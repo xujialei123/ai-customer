@@ -10,7 +10,9 @@
       <el-table :data="rows" empty-text="没有记录" @row-click="open">
         <el-table-column prop="customer_no" label="编号" width="180" />
         <el-table-column prop="display_name" label="名称" />
-        <el-table-column prop="status" label="状态" width="120" />
+        <el-table-column label="状态" width="120">
+          <template #default="{ row }">{{ statusLabel(row.status) }}</template>
+        </el-table-column>
         <el-table-column prop="last_inbound_at" label="最近入站" />
       </el-table>
     </section>
@@ -21,6 +23,7 @@
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { api } from "../api";
+import { statusLabel } from "../labels";
 
 interface Row {
   id: string;

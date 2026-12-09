@@ -4,7 +4,7 @@
       <div>
         <h2>监控</h2>
         <p class="desc">
-          整体状态 {{ overview?.status ?? "—" }}。
+          整体状态 {{ overview ? statusLabel(overview.status) : "—" }}。
           自动发送：{{ autoSendLabel }}。
         </p>
       </div>
@@ -12,10 +12,10 @@
     </div>
     <section class="page-card">
     <el-descriptions v-if="overview" :column="2" border>
-      <el-descriptions-item label="API">{{ overview.dependencies.api }}</el-descriptions-item>
-      <el-descriptions-item label="数据库">{{ overview.dependencies.database }}</el-descriptions-item>
-      <el-descriptions-item label="Redis">{{ overview.dependencies.redis }}</el-descriptions-item>
-      <el-descriptions-item label="磁盘">{{ overview.dependencies.disk.level }}</el-descriptions-item>
+      <el-descriptions-item label="API">{{ statusLabel(overview.dependencies.api) }}</el-descriptions-item>
+      <el-descriptions-item label="数据库">{{ statusLabel(overview.dependencies.database) }}</el-descriptions-item>
+      <el-descriptions-item label="Redis">{{ statusLabel(overview.dependencies.redis) }}</el-descriptions-item>
+      <el-descriptions-item label="磁盘">{{ statusLabel(overview.dependencies.disk.level) }}</el-descriptions-item>
       <el-descriptions-item label="聊天模型">{{ overview.dependencies.llm.chat_configured ? "已配置" : "未配置" }}</el-descriptions-item>
       <el-descriptions-item label="嵌入模型">{{ overview.dependencies.llm.embedding_configured ? "已配置" : "未配置" }}</el-descriptions-item>
       <el-descriptions-item label="待接管">{{ overview.queues.waiting_takeovers }}</el-descriptions-item>
@@ -28,8 +28,12 @@
       <h3>边端</h3>
       <el-table :data="overview?.workers ?? []" empty-text="没有边端">
         <el-table-column prop="code" label="编号" />
-        <el-table-column prop="role" label="角色" />
-        <el-table-column prop="status" label="状态" />
+        <el-table-column label="角色" width="100">
+          <template #default="{ row }">{{ workerRoleLabel(row.role) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">{{ statusLabel(row.status) }}</template>
+        </el-table-column>
         <el-table-column label="最近心跳">
           <template #default="{ row }">{{ row.last_heartbeat_at ? formatTime(row.last_heartbeat_at) : "—" }}</template>
         </el-table-column>
@@ -41,6 +45,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { api } from "../api";
+import { statusLabel, workerRoleLabel } from "../labels";
 
 interface Overview {
   status: string;

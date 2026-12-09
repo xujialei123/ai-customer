@@ -118,7 +118,7 @@ const groups: MenuGroup[] = [
       { path: "/reports", label: "日报", permission: "report.read" },
       { path: "/monitor", label: "监控", permission: "monitor.read" },
       { path: "/audit", label: "审计", permission: "audit.read" },
-      { path: "/notifications", label: "通知", permission: "incident.read" },
+      { path: "/notifications", label: "通知 · 值班群", permission: "incident.read" },
       { path: "/incidents", label: "异常", permission: "incident.read" },
       { path: "/configs", label: "业务配置", permission: "config.read" },
     ],

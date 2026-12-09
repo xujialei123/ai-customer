@@ -54,6 +54,7 @@ import { notifyUnclaimedTakeovers } from "../notify/unclaimed";
 import { enqueueWecomNotice } from "../notify/enqueue";
 import { RuleService } from "../rules/rule.service";
 import { ReplyPolicyService } from "../settings/reply-policy.service";
+import { WecomSettingsService } from "../settings/wecom-settings.service";
 import { WorkspaceGateway } from "../realtime/workspace.gateway";
 
 /** 客户、会话和工作台回复。真正的去重和待发送规则在 ingress、reply 里。 */
@@ -70,6 +71,7 @@ export class MessageService {
     @Inject(PromptService) private readonly prompts: PromptService,
     @Inject(LlmConfigService) private readonly llm: LlmConfigService,
     @Inject(ReplyPolicyService) private readonly replyPolicy: ReplyPolicyService,
+    @Inject(WecomSettingsService) private readonly wecom: WecomSettingsService,
     @Inject(WorkspaceGateway) private readonly workspace: WorkspaceGateway,
     @Inject(ContextSummaryService) private readonly contextSummary: ContextSummaryService,
   ) {}
@@ -164,15 +166,16 @@ export class MessageService {
   async listConversations(actor: AuthUser, scope?: string) {
     if (scope !== "closed") {
       await releaseStaleAssignees(this.prisma, actor.brandId);
+      const webhookUrl = await this.wecom.resolveForBrand(actor.brandId);
       await notifyUnclaimedTakeovers(this.prisma, {
         brandId: actor.brandId,
         workspaceBase: process.env.CORS_ORIGIN,
-        webhookUrl: process.env.WECOM_WEBHOOK_URL,
+        webhookUrl,
       });
       await scanUnrepliedIncidents(this.prisma, {
         brandId: actor.brandId,
         workspaceBase: process.env.CORS_ORIGIN,
-        webhookUrl: process.env.WECOM_WEBHOOK_URL,
+        webhookUrl,
       });
       const closedIds = await closeIdleAiConversations(this.prisma, actor.brandId);
       for (const id of closedIds) this.contextSummary.scheduleOnClose(id);
@@ -1089,7 +1092,7 @@ export class MessageService {
       summary: input.summary.slice(0, 80),
       nickname: input.nickname,
       workspaceBase: this.env.corsOrigin,
-      webhookUrl: this.env.wecomWebhookUrl,
+      webhookUrl: await this.wecom.resolveForBrand(input.brandId),
       mediaUrl: mediaUrlFromPayload(trigger?.rawPayload) || null,
     });
   }
@@ -1299,7 +1302,7 @@ export class MessageService {
             nickname: "客",
             summary: "规则命中通知",
             workspaceBase: this.env.corsOrigin,
-            webhookUrl: this.env.wecomWebhookUrl,
+            webhookUrl: await this.wecom.resolveForBrand(brandId),
           });
         }
       }

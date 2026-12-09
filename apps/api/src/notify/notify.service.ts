@@ -1,25 +1,20 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { webhookTail } from "@aic/contracts";
 import { PrismaService } from "../common/prisma.service";
 import type { AuthUser } from "../common/request-context";
+import { WecomSettingsService } from "../settings/wecom-settings.service";
 import { retryWecomFailures } from "./enqueue";
-import { AppEnv } from "../config/env";
 
 @Injectable()
 export class NotifyService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
-    @Inject(AppEnv) private readonly env: AppEnv,
+    @Inject(WecomSettingsService) private readonly wecom: WecomSettingsService,
   ) {}
-
-  /** 只告诉页面有没有配、末四位是什么。完整地址不返回。 */
-  settings() {
-    return { configured: Boolean(this.env.wecomWebhookUrl), tail: webhookTail(this.env.wecomWebhookUrl) };
-  }
 
   /** 通知中心。先补投到点的失败，再列出。状态 unsent 表示没发到群里。 */
   async list(actor: AuthUser) {
-    await retryWecomFailures(this.prisma, { brandId: actor.brandId, webhookUrl: this.env.wecomWebhookUrl });
+    const webhookUrl = await this.wecom.resolveForBrand(actor.brandId);
+    await retryWecomFailures(this.prisma, { brandId: actor.brandId, webhookUrl });
     const rows = await this.prisma.notification.findMany({
       where: { brandId: actor.brandId, channel: "wecom" },
       orderBy: { createdAt: "desc" },
@@ -41,7 +36,11 @@ export class NotifyService {
           created_at: row.createdAt,
           read: row.reads.length > 0,
           read_at: row.reads[0]?.readAt ?? null,
-          deliveries: row.deliveries.map((item) => ({ attempt: item.attempt, status: item.status, response_code: item.responseCode })),
+          deliveries: row.deliveries.map((item) => ({
+            attempt: item.attempt,
+            status: item.status,
+            response_code: item.responseCode,
+          })),
         };
       }),
     };

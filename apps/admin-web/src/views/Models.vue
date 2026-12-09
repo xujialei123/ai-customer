@@ -69,8 +69,10 @@
         <h3 class="section-title">模型</h3>
         <el-button type="primary" size="small" :disabled="providers.length === 0" @click="openModel()">新建</el-button>
       </div>
-      <el-table :data="models" empty-text="还没有模型。建议为 generator / embedding 各设一个默认">
-        <el-table-column prop="purpose" label="用途" width="110" />
+      <el-table :data="models" empty-text="还没有模型。建议为「生成」与「嵌入」各设一个默认">
+        <el-table-column label="用途" width="150">
+          <template #default="{ row }">{{ purposeLabel(row.purpose) }}</template>
+        </el-table-column>
         <el-table-column prop="model_name" label="模型名" min-width="140" />
         <el-table-column prop="provider_name" label="供应商" width="120" />
         <el-table-column label="超时(ms)" width="100" prop="timeout_ms" />
@@ -144,11 +146,11 @@
         </el-form-item>
         <el-form-item v-if="!modelForm.id" label="用途">
           <el-select v-model="modelForm.purpose" style="width: 100%" @change="onModelPurposeChange">
-            <el-option label="generator（聊天）" value="generator" />
-            <el-option label="embedding（嵌入）" value="embedding" />
-            <el-option label="planner" value="planner" />
-            <el-option label="rerank" value="rerank" />
-            <el-option label="summary" value="summary" />
+            <el-option label="生成 / generator（聊天回复）" value="generator" />
+            <el-option label="嵌入 / embedding（向量检索）" value="embedding" />
+            <el-option label="规划 / planner（意图与风险）" value="planner" />
+            <el-option label="重排 / rerank" value="rerank" />
+            <el-option label="摘要 / summary" value="summary" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="suggestedModelNames.length" label="模型预设">
@@ -190,6 +192,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { api } from "../api";
+import { purposeLabel } from "../labels";
 
 /** 国内常用 OpenAI 兼容接口。基地址可改；密钥不预填。 */
 type ProviderPreset = {

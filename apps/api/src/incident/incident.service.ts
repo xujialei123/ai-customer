@@ -3,21 +3,26 @@ import { ApiException } from "../common/api-exception";
 import type { AuthUser } from "../common/request-context";
 import { PrismaService } from "../common/prisma.service";
 import { recordDiskHealth } from "../health/host-health";
+import { WecomSettingsService } from "../settings/wecom-settings.service";
 import { resolveIncident, scanMonitorIncidents } from "./scan";
 
 @Injectable()
 export class IncidentService {
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(WecomSettingsService) private readonly wecom: WecomSettingsService,
+  ) {}
 
   /** 未关闭的在前。心跳恢复后的单也还在这里。打开时顺手扫重复回复、模型和积压，并采一帧磁盘。 */
   async list(actor: AuthUser) {
+    const webhookUrl = await this.wecom.resolveForBrand(actor.brandId);
     await scanMonitorIncidents(this.prisma, {
       brandId: actor.brandId,
-      webhookUrl: process.env.WECOM_WEBHOOK_URL,
+      webhookUrl,
     });
     await recordDiskHealth(this.prisma, {
       brandId: actor.brandId,
-      webhookUrl: process.env.WECOM_WEBHOOK_URL,
+      webhookUrl,
     });
     const rows = await this.prisma.incident.findMany({
       where: { brandId: actor.brandId },

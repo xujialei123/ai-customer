@@ -59,6 +59,10 @@
           <router-link class="goto" to="/edge">去配置</router-link>
         </li>
         <li>
+          <strong>值班群机器人</strong> → 企微群添加机器人 → 在「通知 · 值班群」粘贴 Webhook → 发送测试
+          <router-link class="goto" to="/notifications">去配置</router-link>
+        </li>
+        <li>
           <strong>工作台</strong> → 用白名单测试号发消息，核对入库、建议、接管
           <router-link class="goto" to="/workspace">打开工作台</router-link>
         </li>
@@ -315,10 +319,18 @@
 
       <article class="mod">
         <header>
-          <h4>通知</h4>
+          <h4>通知 · 值班群</h4>
           <router-link to="/notifications">打开</router-link>
         </header>
-        <p><strong>干什么：</strong>企微等值班通知记录；可标已读。完整 Webhook 不回传前端，只显示是否配置与末几位。</p>
+        <p><strong>干什么：</strong>配置企业微信值班群机器人，并查看已推送的通知记录。</p>
+        <p><strong>怎么配：</strong></p>
+        <ol class="inner">
+          <li>企业微信值班群 → 群设置 → 群机器人 → 添加 → 复制 Webhook。</li>
+          <li>本页粘贴完整地址并保存（需 <code>config.write</code>）。页面永不回显全文，只显示末四位。</li>
+          <li>点「发送测试」，群内应收到连通测试消息。</li>
+          <li>优先用本页品牌配置；清除后回退环境变量 <code>WECOM_WEBHOOK_URL</code>。两者皆空则只记「未发送」。</li>
+        </ol>
+        <p><strong>注意：</strong>群里回复不会认领会话；认领只在工作台。勿把 Webhook 写入 Git。</p>
       </article>
 
       <article class="mod">
@@ -336,7 +348,7 @@
           <router-link to="/configs">打开</router-link>
         </header>
         <p><strong>干什么：</strong>非密钥类业务开关与文案配置。</p>
-        <p><strong>注意：</strong>禁止在此存放密钥、企微完整地址、平台密码；密钥走环境变量或模型配置的加密字段。</p>
+        <p><strong>注意：</strong>禁止在此存放密钥、企微完整地址、平台密码；值班群到「通知 · 值班群」，模型密钥到「模型配置」。</p>
       </article>
     </section>
 
@@ -357,6 +369,9 @@
 
         <dt>工作台能回、平台看不到？</dt>
         <dd>边端是否在线、是否点发送失败（对客文案含平台名会被拦）；看发送任务 ack 与异常单。</dd>
+
+        <dt>转人工了但值班群没消息？</dt>
+        <dd>打开「通知 · 值班群」看是否已配置、测试是否成功；通知列表是否为「未发送」。同一会话 300 秒内可能被冷却合并。</dd>
       </dl>
     </section>
   </div>

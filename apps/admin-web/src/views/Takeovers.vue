@@ -10,9 +10,15 @@
     <section class="page-card desktop-table">
       <el-table :data="items" empty-text="当前没有待处理接管">
         <el-table-column prop="customer_name" label="顾客" width="140" />
-        <el-table-column prop="platform_code" label="平台" width="100" />
-        <el-table-column prop="reason_code" label="原因" width="140" />
-        <el-table-column prop="status" label="状态" width="100" />
+        <el-table-column label="平台" width="100">
+          <template #default="{ row }">{{ platformLabel(row.platform_code) }}</template>
+        </el-table-column>
+        <el-table-column label="原因" min-width="140">
+          <template #default="{ row }">{{ takeoverReasonLabel(row.reason_code) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">{{ statusLabel(row.status) }}</template>
+        </el-table-column>
         <el-table-column prop="summary_text" label="摘要" />
         <el-table-column label="指派" width="120">
           <template #default="{ row }">{{ row.assignee?.name ?? "—" }}</template>
@@ -29,9 +35,9 @@
       <article v-for="row in items" :key="row.id" class="card">
         <div class="card-top">
           <strong>{{ row.customer_name }}</strong>
-          <span class="tag">{{ row.status }}</span>
+          <span class="tag">{{ statusLabel(row.status) }}</span>
         </div>
-        <p class="meta">{{ row.platform_code }} · {{ row.reason_code }}</p>
+        <p class="meta">{{ platformLabel(row.platform_code) }} · {{ takeoverReasonLabel(row.reason_code) }}</p>
         <p class="summary">{{ row.summary_text || "无摘要" }}</p>
         <p class="meta">指派：{{ row.assignee?.name ?? "—" }}</p>
         <el-button type="primary" class="open-btn" @click="go(row.conversation_id)">打开工作台</el-button>
@@ -44,6 +50,7 @@
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { api } from "../api";
+import { platformLabel, statusLabel, takeoverReasonLabel } from "../labels";
 
 interface TakeoverRow {
   id: string;

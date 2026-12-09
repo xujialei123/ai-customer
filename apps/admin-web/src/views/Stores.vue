@@ -16,7 +16,9 @@
       <el-table-column prop="name" label="名称" />
       <el-table-column prop="address" label="地址" />
       <el-table-column prop="contact_phone" label="电话" width="140" />
-      <el-table-column prop="status" label="状态" width="100" />
+      <el-table-column label="状态" width="100">
+        <template #default="{ row }">{{ statusLabel(row.status) }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
           <el-button v-if="canWrite && row.status !== 'closed'" link @click="closeStore(row.id)">停用</el-button>
@@ -57,6 +59,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { api } from "../api";
+import { statusLabel } from "../labels";
 import { useSession } from "../session";
 
 interface StoreRow {

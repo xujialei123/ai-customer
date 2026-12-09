@@ -1,6 +1,7 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import { aiAutoReplyEligible, isPageReplay, messageFingerprint, normalizeMessageText, replyNameListed, serviceModeAfterReopen, type AiReplyAudience } from "@aic/contracts";
 import { enqueueWecomNotice } from "../notify/enqueue";
+import { resolveWecomWebhookUrl } from "../settings/wecom-settings.service";
 
 export interface IngressItem {
   clientItemId: string;
@@ -236,6 +237,10 @@ async function acceptOne(
   });
   const notice = noticeHolder.current;
   if (notice) {
+    const webhookUrl = await resolveWecomWebhookUrl(db, account.brandId, {
+      envFallback: process.env.WECOM_WEBHOOK_URL,
+      masterKey: process.env.APP_MASTER_KEY,
+    });
     await enqueueWecomNotice(db, {
       brandId: account.brandId,
       conversationId: notice.conversationId,
@@ -245,7 +250,7 @@ async function acceptOne(
       summary: notice.summary,
       nickname: notice.nickname,
       workspaceBase: process.env.CORS_ORIGIN,
-      webhookUrl: process.env.WECOM_WEBHOOK_URL,
+      webhookUrl,
     });
   }
   return result;

@@ -24,6 +24,7 @@ import { RpaController } from "./rpa/rpa.controller";
 import { RpaService } from "./rpa/rpa.service";
 import { ReplyPolicyController } from "./settings/reply-policy.controller";
 import { ReplyPolicyService } from "./settings/reply-policy.service";
+import { WecomSettingsService } from "./settings/wecom-settings.service";
 import { HandoverWordController } from "./settings/handover-word.controller";
 import { HandoverWordService } from "./settings/handover-word.service";
 import { KnowledgeController } from "./knowledge/knowledge.controller";
@@ -83,6 +84,7 @@ import { RecordingService } from "./platform-recording/recording.service";
     ContextSummaryService,
     RpaService,
     ReplyPolicyService,
+    WecomSettingsService,
     HandoverWordService,
     KnowledgeService,
     ReportService,

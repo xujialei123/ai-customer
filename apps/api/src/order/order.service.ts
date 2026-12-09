@@ -11,6 +11,7 @@ import { PrismaService } from "../common/prisma.service";
 import type { AuthUser } from "../common/request-context";
 import { AppEnv } from "../config/env";
 import { openOrderApiDownIncident } from "../incident/scan";
+import { WecomSettingsService } from "../settings/wecom-settings.service";
 import { recordOrderApiFailure, recordOrderApiSuccess } from "./failures";
 
 interface PagePayload {
@@ -93,6 +94,7 @@ export class OrderService {
   constructor(
     @Inject(OrderClient) private readonly client: OrderClient,
     @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(WecomSettingsService) private readonly wecom: WecomSettingsService,
   ) {}
 
   async search(actor: AuthUser, lookup: OrderLookup, note: { conversationId?: string; reason?: string }) {
@@ -159,7 +161,7 @@ export class OrderService {
         await openOrderApiDownIncident(this.prisma, {
           brandId: actor.brandId,
           consecutiveFailures: streak,
-          webhookUrl: process.env.WECOM_WEBHOOK_URL,
+          webhookUrl: await this.wecom.resolveForBrand(actor.brandId),
         });
       }
       throw error;

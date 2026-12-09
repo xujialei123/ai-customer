@@ -6,22 +6,24 @@
         <p class="desc">同一用途只能有一个已发布版本。日报评论不能用于在线回复。自动发送仍关。</p>
       </div>
       <div class="actions">
-        <el-select v-model="purpose" style="width: 200px" @change="load">
+        <el-select v-model="purpose" style="width: 220px" @change="load">
           <el-option label="全部用途" value="" />
-          <el-option label="规划 planner" value="planner" />
-          <el-option label="生成 generator" value="generator" />
-          <el-option label="摘要 summary" value="summary" />
-          <el-option label="日报评论" value="daily_report_comment" />
+          <el-option label="规划 / planner" value="planner" />
+          <el-option label="生成 / generator" value="generator" />
+          <el-option label="摘要 / summary" value="summary" />
+          <el-option label="日报评论 / daily_report_comment" value="daily_report_comment" />
         </el-select>
         <el-button v-if="canWrite" type="primary" @click="editor = true">新建草稿</el-button>
       </div>
     </div>
     <section class="page-card">
     <el-table :data="rows" empty-text="还没有 Prompt">
-      <el-table-column prop="purpose" label="用途" width="160" />
+      <el-table-column label="用途" width="180">
+        <template #default="{ row }">{{ purposeLabel(row.purpose) }}</template>
+      </el-table-column>
       <el-table-column prop="version_no" label="版本" width="80" />
       <el-table-column label="状态" width="100">
-        <template #default="{ row }">{{ statusLabel(row.status) }}</template>
+        <template #default="{ row }">{{ publishStatusLabel(row.status) }}</template>
       </el-table-column>
       <el-table-column prop="body_preview" label="正文预览" />
       <el-table-column label="" width="100">
@@ -34,10 +36,10 @@
 
     <el-dialog v-model="editor" title="新建 Prompt 草稿" width="720px">
       <el-select v-model="draftPurpose" style="width: 100%; margin-bottom: 8px">
-        <el-option label="生成 generator" value="generator" />
-        <el-option label="规划 planner" value="planner" />
-        <el-option label="摘要 summary" value="summary" />
-        <el-option label="日报评论" value="daily_report_comment" />
+        <el-option label="生成 / generator" value="generator" />
+        <el-option label="规划 / planner" value="planner" />
+        <el-option label="摘要 / summary" value="summary" />
+        <el-option label="日报评论 / daily_report_comment" value="daily_report_comment" />
       </el-select>
       <el-input v-model="draftBody" type="textarea" :rows="12" placeholder="系统提示正文" />
       <template #footer>
@@ -52,6 +54,7 @@
 import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { api } from "../api";
+import { publishStatusLabel, purposeLabel } from "../labels";
 import { useSession } from "../session";
 
 interface PromptRow {
@@ -70,13 +73,6 @@ const rows = ref<PromptRow[]>([]);
 const editor = ref(false);
 const draftPurpose = ref("generator");
 const draftBody = ref("你是洗衣品牌客服草稿助手。只能依据已发布知识片段回答，不能编造价格和时效。");
-
-function statusLabel(status: string): string {
-  if (status === "draft") return "草稿";
-  if (status === "active") return "已发布";
-  if (status === "retired") return "已退回";
-  return status;
-}
 
 async function load(): Promise<void> {
   const query = purpose.value ? `?purpose=${encodeURIComponent(purpose.value)}` : "";
