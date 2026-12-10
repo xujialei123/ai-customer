@@ -2,13 +2,30 @@
  * 读美团当前会话的气泡，或点开列表里的一位顾客。
  * 只点击会话行。不点输入框，不点发送。
  * 读前会上滚若干次，尽量把当前屏以外的近期历史拉进 DOM。
+ *
+ * 注意：传给 page.evaluate 的函数必须自包含，不能引用模块里其它函数，
+ * 否则 Playwright 序列化后浏览器端会 ReferenceError，表现为「DOM 0」。
  */
 import type { Page } from "playwright";
 import type { VisibleBubble } from "./transcript";
 
 export async function readMeituanThread(page: Page): Promise<VisibleBubble[]> {
-  await scrollThreadUp(page).catch(() => undefined);
-  return page.evaluate(readOpenThread).catch(() => []);
+  let last: VisibleBubble[] = [];
+  // 点开后气泡常晚几百毫秒才挂上 data-msg-id；空读时短重试。
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    if (attempt > 0) await page.waitForTimeout(400);
+    else await scrollThreadUp(page).catch(() => undefined);
+    try {
+      last = await page.evaluate(readOpenThread);
+    } catch {
+      last = [];
+    }
+    if (last.length > 0) return last;
+    if (attempt === 0) {
+      await page.waitForSelector("[data-msg-id]", { timeout: 2_500 }).catch(() => null);
+    }
+  }
+  return last;
 }
 
 /** 按昵称点开一行。页面函数不能引用外面的变量，所以昵称从参数传进去。 */
@@ -40,11 +57,13 @@ async function scrollThreadUp(page: Page): Promise<void> {
   }
 }
 
+/** 必须自包含：不能调用本文件其它函数。 */
 function readOpenThread(): VisibleBubble[] {
   const nodes = Array.from(document.querySelectorAll("[data-msg-id]"));
   const bubbles: VisibleBubble[] = [];
   for (const element of nodes) {
     const messageId = element.getAttribute("data-msg-id") || "";
+    if (!messageId || messageId.startsWith("sep_")) continue;
     const wrapper = element.classList.contains("message-wrapper")
       ? element
       : element.querySelector(".message-wrapper");
@@ -56,31 +75,35 @@ function readOpenThread(): VisibleBubble[] {
         : "";
     if (side !== "left" && side !== "right") continue;
     const nicknameNode = wrapper.querySelector(".sender-nickname");
-    const nickname = (nicknameNode?.childNodes[0]?.textContent || "").trim();
+    let nickname = "";
+    if (nicknameNode) {
+      for (const child of Array.from(nicknameNode.childNodes)) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          const text = (child.textContent || "").trim();
+          if (text) {
+            nickname = text.replace(/\d{1,2}:\d{2}(?::\d{2})?\s*$/u, "").trim() || text;
+            break;
+          }
+        }
+      }
+      if (!nickname) {
+        const raw = (nicknameNode.textContent || "").replace(/\s+/g, " ").trim();
+        nickname = raw.replace(/\d{1,2}:\d{2}(?::\d{2})?\s*$/u, "").trim() || raw;
+      }
+    }
     const timeText = (wrapper.querySelector(".message-formattime")?.textContent || "").trim();
     const text = (element.querySelector("[data-card-content='true']")?.textContent || "").trim();
     const avatarUrl = (wrapper.querySelector("img") as HTMLImageElement | null)?.src || "";
     const imageSrcs = Array.from(element.querySelectorAll("img"))
       .map((img) => (img as HTMLImageElement).currentSrc || (img as HTMLImageElement).src || "")
       .filter(Boolean);
-    const mediaUrl = pickContentImage(imageSrcs, avatarUrl);
+    const mediaUrl =
+      imageSrcs.find(
+        (src) => src !== avatarUrl && !/\/avatar\//i.test(src) && /^https?:\/\//i.test(src),
+      ) ?? "";
     bubbles.push({ messageId, side, nickname, timeText, text, avatarUrl, mediaUrl });
   }
   return bubbles;
-}
-
-/** 页面 evaluate 内不能引用外部模块，规则与 pickBubbleMediaUrl 保持一致。 */
-function pickContentImage(imageSrcs: string[], avatarUrl: string): string {
-  const avatar = (avatarUrl || "").trim();
-  for (const raw of imageSrcs) {
-    const src = raw.trim();
-    if (!src || src.startsWith("data:")) continue;
-    if (avatar && src === avatar) continue;
-    if (/\/avatar\//i.test(src)) continue;
-    if (!/^https?:\/\//i.test(src)) continue;
-    return src;
-  }
-  return "";
 }
 
 function clickSessionName(name: string): boolean {
@@ -90,7 +113,6 @@ function clickSessionName(name: string): boolean {
     const className = String(element.className || "");
     return /sessionItem_[A-Za-z0-9_-]+/.test(className) && !/sessionItemWrapper/.test(className);
   });
-  // 与列表解析一致：优先昵称节点。同名多行时优先点「待回复」那一行（经营宝常拆活跃+历史）。
   const matches = items.filter((element) => {
     const nickname = (element.querySelector("[class*='sessionNickname_'], [class*='Nickname']")?.textContent || "").trim();
     const lines = (element.textContent || "").split(/\n/).map((line) => line.trim()).filter(Boolean);

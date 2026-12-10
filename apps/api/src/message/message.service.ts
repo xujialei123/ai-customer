@@ -274,6 +274,8 @@ export class MessageService {
    * 默认只写 ai_runs。管理端开启自动发送时才写出站与 rpa_tasks（白名单/全部客户同一闸门）。
    */
   async suggest(actor: AuthUser, conversationId: string) {
+    const suggestStartedAt = Date.now();
+    const timing: SuggestTiming = {};
     const conversation = await this.requireConversation(actor.brandId, conversationId);
     const message = await this.prisma.message.findFirst({
       where: { conversationId, direction: "in", senderType: "customer" },
@@ -333,6 +335,7 @@ export class MessageService {
             visionEndpoint.baseUrl &&
             visionEndpoint.model
           ) {
+            const visionStarted = Date.now();
             const described = await visionDescribe({
               baseUrl: visionEndpoint.baseUrl,
               apiKey: visionEndpoint.apiKey,
@@ -341,6 +344,7 @@ export class MessageService {
               maxTokens: 400,
               timeoutMs: Math.min(visionEndpoint.timeoutMs, 20_000),
             });
+            timing.vision_ms = Date.now() - visionStarted;
             hasImageDescription = true;
             const caption =
               message.contentText?.trim() && message.contentText.trim() !== "【图片】"
@@ -385,12 +389,14 @@ export class MessageService {
         plannerEndpoint.baseUrl &&
         plannerEndpoint.model
       ) {
+        const plannerStarted = Date.now();
         const planned = await this.runPlanner({
           brandId: conversation.brandId,
           conversationId,
           customerText,
           endpoint: plannerEndpoint,
         });
+        timing.planner_ms = Date.now() - plannerStarted;
         planner = planned.result;
         plannerFailed = planned.invalid;
         if (planned.modelName) modelName = planned.modelName;
@@ -434,7 +440,9 @@ export class MessageService {
         const wantOrder = Boolean(lookup) || Boolean(planner?.need_order);
         if (wantOrder) {
           if (lookup) {
+            const orderStarted = Date.now();
             orderPlan = await this.tryOrderSuggestion(actor, conversationId, lookup, customerText);
+            timing.order_ms = Date.now() - orderStarted;
           } else {
             orderPlan = {
               status: "suggestion",
@@ -463,7 +471,9 @@ export class MessageService {
           ? planner.need_knowledge
           : intentForTurn === "consultation";
         if (wantKnowledge || (!planner && intentForTurn === "consultation")) {
+          const knowledgeStarted = Date.now();
           knowledgeHits = (await this.knowledge.search(actor, customerText, { conversationId })).items;
+          timing.knowledge_ms = Date.now() - knowledgeStarted;
         }
         if (
           !modelReply &&
@@ -512,6 +522,7 @@ export class MessageService {
               rows: historyRows,
               earlierSummary: conversation.contextSummary,
             });
+            const generatorStarted = Date.now();
             let generated = await chatCompletion({
               baseUrl: chatEndpoint.baseUrl,
               apiKey: chatEndpoint.apiKey,
@@ -540,6 +551,7 @@ export class MessageService {
                 timeoutMs: Math.min(chatEndpoint.timeoutMs, 4_000),
               });
             }
+            timing.generator_ms = Date.now() - generatorStarted;
             modelReply = generated.text;
             modelName = generated.model;
             promptTokens = addTokens(promptTokens, generated.promptTokens);
@@ -648,6 +660,9 @@ export class MessageService {
       const guardPayload = (guardResult ?? (plannerSummary ? { planner: plannerSummary } : null)) as
         | Prisma.InputJsonValue
         | undefined;
+      const durationMs = Date.now() - suggestStartedAt;
+      timing.total_ms = durationMs;
+      const timingPayload = timing as Prisma.InputJsonValue;
       await this.prisma.aiRun.upsert({
         where: { conversationId_triggerMessageId: { conversationId, triggerMessageId: message.id } },
         create: {
@@ -666,6 +681,8 @@ export class MessageService {
           modelName,
           promptTokens,
           completionTokens,
+          durationMs,
+          timing: timingPayload,
           guardResult: guardPayload,
           citedChunkIds: cited,
         },
@@ -683,6 +700,8 @@ export class MessageService {
           modelName,
           promptTokens,
           completionTokens,
+          durationMs,
+          timing: timingPayload,
           guardResult: guardPayload,
           citedChunkIds: cited,
         },
@@ -1344,6 +1363,16 @@ function addTokens(current: number | null, next: number | null): number | null {
   if (current == null && next == null) return null;
   return (current ?? 0) + (next ?? 0);
 }
+
+/** suggest 分阶段墙钟耗时（毫秒）。未跑到的阶段不写。 */
+type SuggestTiming = {
+  vision_ms?: number;
+  planner_ms?: number;
+  knowledge_ms?: number;
+  generator_ms?: number;
+  order_ms?: number;
+  total_ms?: number;
+};
 
 function mediaUrlFromPayload(raw: unknown): string {
   if (!raw || typeof raw !== "object") return "";

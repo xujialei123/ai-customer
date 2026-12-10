@@ -49,6 +49,18 @@ test("左侧出现两个顾客时整段不入库，避免串会话", () => {
   assert.equal(meituanIngressItems({ bubbles, now }).length, 0);
 });
 
+test("左侧气泡无昵称时可用列表昵称兜底入库", () => {
+  const bubbles = [
+    { ...bubble("1", "left", "16:48:36", "在吗"), nickname: "" },
+    bubble("2", "right", "16:48:40", "您好"),
+  ];
+  assert.equal(meituanIngressItems({ bubbles, now }).length, 0);
+  const items = meituanIngressItems({ bubbles, now, fallbackNickname: "AXw710416874" });
+  assert.equal(items.length, 2);
+  assert.equal(items[0].nickname, "AXw710416874");
+  assert.equal(items[0].direction, "in");
+});
+
 test("带月日的时间用上海时区，只有钟点算今天", () => {
   assert.equal(receivedAtFromMeituan("16:48:36", now).toISOString(), "2026-11-27T08:48:36.000Z");
   assert.equal(receivedAtFromMeituan("7月28日 13:28:32", now).toISOString(), "2026-07-28T05:28:32.000Z");

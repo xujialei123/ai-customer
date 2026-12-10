@@ -133,6 +133,8 @@ export function decideMeituanOpen(input: {
 export function meituanIngressItems(input: {
   bubbles: VisibleBubble[];
   now: Date;
+  /** 气泡昵称为空时用列表点开的昵称，避免整段被判「无左侧顾客」而丢弃。 */
+  fallbackNickname?: string;
 }): IngressDraft[] {
   const usable = input.bubbles.filter((bubble) => {
     if (!bubble.messageId || bubble.messageId.startsWith("sep_")) return false;
@@ -141,8 +143,11 @@ export function meituanIngressItems(input: {
     return text.length > 0 || media.length > 0;
   });
   const leftNames = new Set(usable.filter((bubble) => bubble.side === "left").map((bubble) => bubble.nickname.trim()).filter(Boolean));
-  if (leftNames.size !== 1) return [];
-  const customerName = [...leftNames][0];
+  const fallback = (input.fallbackNickname || "").trim();
+  let customerName = "";
+  if (leftNames.size === 1) customerName = [...leftNames][0];
+  else if (leftNames.size === 0 && fallback) customerName = fallback;
+  else return [];
   const avatar = usable.find((bubble) => bubble.side === "left" && bubble.avatarUrl)?.avatarUrl ?? "";
   const identity = customerIdentity(avatar, customerName);
   const seen = new Set<string>();

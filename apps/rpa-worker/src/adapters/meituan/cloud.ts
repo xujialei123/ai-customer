@@ -130,12 +130,10 @@ export async function pullCloud(input: {
     name: account.name ?? account.platform_code,
     automation_status: account.automation_status,
   }));
-  /** 同平台多个账号时优先 active，避免租到暂停号后发送任务永远拉不到。 */
+  /** 只认 active。暂停/风控号不占租约、不入库、不拉发送，避免闸门误显示 lease_ok。 */
   const pickAccountId = (platformCode: string): string => {
     const matched = accounts.filter((account) => account.platform_code === platformCode);
-    return matched.find((account) => account.automation_status === "active")?.id
-      ?? matched[0]?.id
-      ?? "";
+    return matched.find((account) => account.automation_status === "active")?.id ?? "";
   };
   const meituanAccountId = pickAccountId("meituan");
   const douyinAccountId = pickAccountId("douyin");
@@ -263,32 +261,46 @@ export async function postMeituanMessages(input: {
   token: string;
   accountId: string;
   items: IngressDraft[];
-}): Promise<{ accepted: number; duplicate: number; skipped: number } | null> {
+}): Promise<{ accepted: number; duplicate: number; skipped: number; error?: string } | null> {
   const counts = { accepted: 0, duplicate: 0, skipped: 0 };
   for (let index = 0; index < input.items.length; index += 20) {
     const batch = input.items.slice(index, index + 20);
-    const response = await fetch(`${input.apiBase}/api/v1/rpa/ingress/messages`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${input.token}` },
-      body: JSON.stringify({
-        platform_account_id: input.accountId,
-        items: batch.map((item) => ({
+    const payload = {
+      platform_account_id: input.accountId,
+      items: batch.map((item) => {
+        const media = (item.mediaUrl || "").trim();
+        const row: Record<string, unknown> = {
           client_item_id: item.clientItemId,
           platform_message_id: item.platformMessageId,
           platform_conversation_key: item.platformConversationKey,
           platform_customer_key: item.platformCustomerKey,
           identity_level: item.identityLevel,
-          nickname: item.nickname,
+          nickname: item.nickname || null,
           direction: item.direction,
           sender_type: item.senderType,
           message_type: item.messageType,
-          content_text: item.contentText,
-          media_url: item.mediaUrl || null,
+          content_text: item.contentText || null,
           received_at: item.receivedAt,
-        })),
+        };
+        if (/^https?:\/\//i.test(media)) row.media_url = media;
+        return row;
       }),
+    };
+    const response = await fetch(`${input.apiBase}/api/v1/rpa/ingress/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${input.token}` },
+      body: JSON.stringify(payload),
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      const sample = payload.items[0] ?? {};
+      return {
+        accepted: counts.accepted,
+        duplicate: counts.duplicate,
+        skipped: counts.skipped,
+        error: `HTTP ${response.status} keys=${Object.keys(sample).join(",")} n=${payload.items.length} ${detail.slice(0, 240)}`,
+      };
+    }
     const body = await response.json() as { data?: { items?: { outcome?: string }[] } };
     for (const item of body.data?.items ?? []) {
       if (item.outcome === "accepted") counts.accepted += 1;

@@ -1,8 +1,8 @@
 /**
  * 本机边端。同一台电脑上第二个进程直接退出。
  * 启动时读取仓库根目录的 .env，单独重启这个进程也能带上边端令牌。
- * 启动时拉起专用 Chrome，打开美团经营宝和抖音来客，再通过 127.0.0.1:18800 附着。
- * 每 5 秒读一次：先美团，还有未读就不切抖音。
+ * 启动时拉起专用 Chrome（先开美团）；抖音仅在账号 active 时由巡检补开。
+ * 每 5 秒读一次：先美团，还有未读就不切抖音；暂停平台不启页、不抢焦点。
  * 仅当云端 auto_send=true（管理端平台自动发送开闸）时才拉发送任务并点发送。不填写平台密码。
  */
 import { createServer } from "node:http";
@@ -152,7 +152,49 @@ createServer((_request, response) => {
   log.info(`边端已监听 ${port}。每 ${pollMs / 1000} 秒巡检一次；人工回复会点发送，AI 发送仍需管理端自动发送开闸。`);
 });
 
-void patrol();
+void startEdge();
+
+/** 先拉一次心跳拿到账号启停，再进巡检，避免首轮按「无账号」误开/误切暂停平台。 */
+async function startEdge(): Promise<void> {
+  if (apiBase && workerToken) {
+    try {
+      const view = await pullCloud({
+        apiBase,
+        token: workerToken,
+        accountIds: accountIds.slice(0, 5),
+        meituan: "absent",
+        douyin: "absent",
+        focus: "none",
+        reason: "边端启动",
+        chromeConnected: false,
+      });
+      if (view) {
+        const learned = [
+          view.meituanAccountId,
+          view.douyinAccountId,
+          ...view.accounts.filter((account) => account.automation_status === "active").map((account) => account.id),
+        ].filter(Boolean);
+        const again = learned.length > 0
+          ? await pullCloud({
+            apiBase,
+            token: workerToken,
+            accountIds: [...new Set(learned)].slice(0, 5),
+            meituan: "absent",
+            douyin: "absent",
+            focus: "none",
+            reason: "边端启动续租",
+            chromeConnected: false,
+          })
+          : null;
+        cloud = again ?? view;
+        logCloudGates(cloud);
+      }
+    } catch (error) {
+      log.error({ err: error instanceof Error ? error : new Error(String(error)) }, "启动心跳失败，将在巡检中重试");
+    }
+  }
+  await patrol();
+}
 
 /** 一直巡检。单轮失败只记日志，不退出，避免登录页一抖就把边端打掉。 */
 async function patrol(): Promise<void> {
@@ -172,7 +214,9 @@ async function patrol(): Promise<void> {
       };
       log.info(`巡检 ${round.reason}`);
       const signature = `${round.meituan}|${round.douyin}|${round.detectedPlatforms.join(",")}|${round.reason}`;
-      if (started - lastHeartbeatAt >= heartbeatMs || signature !== lastSignature) {
+      const hasUploads = round.uploads.some((batch) => batch.items.length > 0);
+      // 有待入库气泡时必须上报：不能等心跳节流，否则点开后读到的内容会被丢掉。
+      if (hasUploads || started - lastHeartbeatAt >= heartbeatMs || signature !== lastSignature) {
         await report(round);
         lastHeartbeatAt = started;
         lastSignature = signature;
@@ -341,7 +385,7 @@ async function inspectOnce(now: number): Promise<Round> {
   );
 }
 
-/** 只为「账号已启用」的平台补入口。暂停/未登记的不开标签；指纹占位平台绝不开。 */
+/** 只为「账号已启用」的平台补入口。暂停/未登记的关掉遗留标签且不开新的；指纹占位平台绝不开。 */
 async function ensurePlatformTabs(
   pages: OpenPage[],
   now: number,
@@ -350,6 +394,26 @@ async function ensurePlatformTabs(
   const closed = await closeExtraEntries(pages);
   if (closed) pages = await session.listPages();
   let changed = false;
+  // 尚未拿到心跳账号列表时不要关页，避免冷启动把仅有的经营宝标签关掉。
+  const accountsReady = cloud.accounts.length > 0;
+  if (accountsReady && !enabled.douyin) {
+    const douyinTabs = pages.filter((item) => isDouyinEntryUrl(item.url));
+    if (douyinTabs.length > 0) {
+      for (const tab of douyinTabs) await tab.page.close().catch(() => undefined);
+      log.info("抖音账号未启用，已关掉遗留抖音标签");
+      changed = true;
+      pages = await session.listPages();
+    }
+  }
+  if (accountsReady && !enabled.meituan) {
+    const meituanTabs = pages.filter((item) => isMeituanEntryUrl(item.url));
+    if (meituanTabs.length > 0) {
+      for (const tab of meituanTabs) await tab.page.close().catch(() => undefined);
+      log.info("美团账号未启用，已关掉遗留美团标签");
+      changed = true;
+      pages = await session.listPages();
+    }
+  }
   for (const def of activePlatforms()) {
     if (def.code === "meituan") {
       if (!enabled.meituan) continue;
@@ -484,12 +548,22 @@ async function collectMeituan(
     return { uploads, opened: "" };
   }
   lastMeituanOpenAt = now;
-  // 点开后当轮立刻读气泡（含上滚历史），否则要等下一巡检才入库。
-  await sleep(700);
+  // 点开后等气泡挂上再读；经营宝常见点击后 1～3 秒才出现 data-msg-id。
+  await page.waitForSelector("[data-msg-id]", { timeout: 4_000 }).catch(() => null);
+  await sleep(400);
   const afterBubbles = await readMeituanThread(page);
-  const afterItems = meituanIngressItems({ bubbles: afterBubbles, now: new Date(now) });
+  const afterItems = meituanIngressItems({
+    bubbles: afterBubbles,
+    now: new Date(now),
+    fallbackNickname: openedName,
+  });
   const afterAllowed = afterItems.filter((item) => cloud.audience === "all" || replyNameListed(cloud.names, item.nickname));
   const afterUploads = afterAllowed.filter((item) => !seenMessageIds.has(item.platformMessageId));
+  if (afterUploads.length === 0) {
+    log.info(
+      `美团已点开 ${openedName} 但无可入库气泡（DOM ${afterBubbles.length}，可解析 ${afterItems.length}）`,
+    );
+  }
   const merged = [...uploads];
   const seen = new Set(merged.map((item) => item.platformMessageId));
   for (const item of afterUploads) {
@@ -662,12 +736,17 @@ function counts(label: string, rows: { unread: number; pendingReply: boolean }[]
 let lastGateLine = "";
 /** 心跳后打一次闸门摘要，方便对照「不切会话 / 不自动发」。 */
 function logCloudGates(view: CloudView): void {
+  const statusOf = (code: string) =>
+    view.accounts
+      .filter((account) => account.platform_code === code)
+      .map((account) => account.automation_status || "unknown")
+      .join("/") || "none";
   const line = [
     `auto_send=${view.autoSend ? "on" : "off"}`,
     `audience=${view.audience}`,
     `names=${view.names.length}`,
-    `meituan=${platformGateLabel(view, "meituan")}`,
-    `douyin=${platformGateLabel(view, "douyin")}`,
+    `meituan=${platformGateLabel(view, "meituan")}(${statusOf("meituan")})`,
+    `douyin=${platformGateLabel(view, "douyin")}(${statusOf("douyin")})`,
   ].join(" ");
   if (line === lastGateLine) return;
   lastGateLine = line;
@@ -768,21 +847,30 @@ async function report(round: Round): Promise<void> {
           : batch.platform === "douyin"
             ? view.douyinLeaseHeld
             : view.recordedPacks.some((pack) => pack.platform_code === batch.platform && pack.lease_held);
-      if (!held || !accountId) continue;
+      const label =
+        batch.platform === "meituan" ? "美团" : batch.platform === "douyin" ? "抖音" : `录制:${batch.platform}`;
+      if (!held || !accountId) {
+        log.error(
+          `${label}跳过入库：无租约或无账号（held=${held}，account=${accountId || "空"}，条数=${batch.items.length}）`,
+        );
+        continue;
+      }
       const posted = await postMeituanMessages({
         apiBase,
         token: workerToken,
         accountId,
         items: batch.items,
       });
-      const label =
-        batch.platform === "meituan" ? "美团" : batch.platform === "douyin" ? "抖音" : `录制:${batch.platform}`;
       if (!posted) {
         log.error(`${label}消息没有入库`);
         continue;
       }
+      if (posted.error) {
+        log.error(`${label}消息没有入库：${posted.error}`);
+        continue;
+      }
       for (const item of batch.items) seenMessageIds.add(item.platformMessageId);
-      if (posted.accepted > 0 || posted.skipped > 0) {
+      if (posted.accepted > 0 || posted.skipped > 0 || posted.duplicate > 0) {
         log.info(`${label}入库 新 ${posted.accepted}，重复 ${posted.duplicate}，名单外 ${posted.skipped}`);
       }
     }

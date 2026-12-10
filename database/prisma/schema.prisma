@@ -647,6 +647,10 @@ model AiRun {
   modelName        String?      @map("model_name")
   promptTokens     Int?         @map("prompt_tokens")
   completionTokens Int?         @map("completion_tokens")
+  /// 本轮 suggest 墙钟毫秒（入站触发到写完本条 run）。不含边端巡检与平台点发送。
+  durationMs       Int?         @map("duration_ms")
+  /// 分阶段耗时：vision_ms / planner_ms / knowledge_ms / generator_ms / order_ms / total_ms。
+  timing           Json?
   guardResult      Json?        @map("guard_result")
   citedChunkIds    String[]     @default([]) @map("cited_chunk_ids") @db.Uuid
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)

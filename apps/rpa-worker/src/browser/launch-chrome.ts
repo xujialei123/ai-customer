@@ -44,10 +44,12 @@ export function isMeituanEntryUrl(value: string): boolean {
   return /g\.dianping\.com\/(srimworkbench|dzim-main-pc)/.test(value) || /ecom\.meituan\.com\/bizaccount\/login/.test(value);
 }
 
-/** 抖音优先用上次进过「顾客咨询」后得到的地址。没有缓存就开首页，不打开会报错的空地址。 */
-export function startupUrls(douyinWorkbenchUrl: string | null): [string, string] {
-  const douyin = douyinWorkbenchUrl && isDouyinWorkbenchUrl(douyinWorkbenchUrl) ? douyinWorkbenchUrl : DOUYIN_HOME_URL;
-  return [MEITUAN_WORKBENCH_URL, douyin];
+/**
+ * Chrome 冷启动只开美团。抖音是否启页由心跳后的 ensurePlatformTabs 按账号是否 active 决定，
+ * 避免管理端已暂停抖音时，边端一启动仍自动打开并抢焦点。
+ */
+export function startupUrls(_douyinWorkbenchUrl: string | null = null): string[] {
+  return [MEITUAN_WORKBENCH_URL];
 }
 
 /** 找本机 Chrome。不用 Playwright 自带浏览器，登录态留在这台已安装的 Chrome 里。 */
@@ -109,7 +111,7 @@ export async function ensureDebugChrome(input: {
   const executable = findChromeExecutable(input.chromePath);
   if (!executable) return { status: "missing-binary", profileDir: input.profileDir };
   mkdirSync(input.profileDir, { recursive: true });
-  const [meituanUrl, douyinUrl] = startupUrls(readDouyinWorkbenchUrl(input.profileDir));
+  const openUrls = startupUrls(readDouyinWorkbenchUrl(input.profileDir));
   const child = spawn(
     executable,
     [
@@ -119,8 +121,7 @@ export async function ensureDebugChrome(input: {
       "--no-first-run",
       "--no-default-browser-check",
       "--new-window",
-      meituanUrl,
-      douyinUrl,
+      ...openUrls,
     ],
     { detached: true, stdio: "ignore", windowsHide: false },
   );

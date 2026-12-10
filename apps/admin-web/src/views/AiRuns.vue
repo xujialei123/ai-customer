@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2>AI 运行</h2>
-        <p class="desc">只看建议与转人工记录。自动发送关闭；would_auto_send 只表示若以后打开闸门会不会发出。</p>
+        <p class="desc">建议与转人工记录。耗时指本轮 AI suggest（规划/知识/生成），不含边端巡检与平台点发送。</p>
       </div>
       <div class="actions">
         <el-select v-model="status" clearable placeholder="状态" style="width: 140px" @change="load">
@@ -29,6 +29,9 @@
         </template>
       </el-table-column>
       <el-table-column prop="model_name" label="模型" width="160" />
+      <el-table-column label="耗时" width="100">
+        <template #default="{ row }">{{ durationText(row.duration_ms) }}</template>
+      </el-table-column>
       <el-table-column label="Token" width="120">
         <template #default="{ row }">{{ tokenText(row) }}</template>
       </el-table-column>
@@ -45,6 +48,11 @@
           <span class="code-hint">（{{ detail.status }} / {{ detail.reason }}）</span>
         </p>
         <p><strong>模型</strong> {{ detail.model_name || "—" }}</p>
+        <p><strong>耗时</strong> {{ durationText(detail.duration_ms) }}</p>
+        <p v-if="timingLines(detail.timing).length" class="timing">
+          <strong>分阶段</strong>
+          <span v-for="line in timingLines(detail.timing)" :key="line" class="timing-line">{{ line }}</span>
+        </p>
         <p><strong>Token</strong> {{ detail.prompt_tokens ?? "—" }} / {{ detail.completion_tokens ?? "—" }}</p>
         <p><strong>审核</strong> {{ JSON.stringify(detail.guard_result ?? {}) }}</p>
         <p><strong>引用片段</strong> {{ (detail.cited_chunk_ids || []).length }}</p>
@@ -59,6 +67,15 @@ import { onMounted, ref } from "vue";
 import { api } from "../api";
 import { aiRunReasonLabel, aiRunStatusLabel } from "../labels";
 
+interface SuggestTiming {
+  vision_ms?: number;
+  planner_ms?: number;
+  knowledge_ms?: number;
+  generator_ms?: number;
+  order_ms?: number;
+  total_ms?: number;
+}
+
 interface RunRow {
   id: string;
   conversation_id: string;
@@ -67,6 +84,8 @@ interface RunRow {
   model_name: string | null;
   prompt_tokens: number | null;
   completion_tokens: number | null;
+  duration_ms: number | null;
+  timing?: SuggestTiming | null;
   would_auto_send: boolean;
   created_at: string;
 }
@@ -84,6 +103,27 @@ const detail = ref<RunDetail | null>(null);
 
 function formatTime(value: string): string {
   return new Date(value).toLocaleString("zh-CN", { hour12: false });
+}
+
+function durationText(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms)) return "—";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(ms >= 10_000 ? 1 : 2)}s`;
+}
+
+function timingLines(timing: SuggestTiming | null | undefined): string[] {
+  if (!timing || typeof timing !== "object") return [];
+  const labels: { key: keyof SuggestTiming; label: string }[] = [
+    { key: "vision_ms", label: "识图" },
+    { key: "planner_ms", label: "规划" },
+    { key: "knowledge_ms", label: "知识" },
+    { key: "order_ms", label: "查单" },
+    { key: "generator_ms", label: "生成" },
+    { key: "total_ms", label: "合计" },
+  ];
+  return labels
+    .filter((item) => typeof timing[item.key] === "number")
+    .map((item) => `${item.label} ${durationText(timing[item.key] as number)}`);
 }
 
 function tokenText(row: RunRow): string {
@@ -108,5 +148,7 @@ onMounted(() => load());
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .body { white-space: pre-wrap; background: var(--bg-muted); padding: 12px; border-radius: 8px; }
 .code-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+.timing { display: flex; flex-direction: column; gap: 4px; }
+.timing-line { font-size: 13px; color: var(--el-text-color-regular); }
 </style>
 

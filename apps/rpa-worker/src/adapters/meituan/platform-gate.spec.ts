@@ -36,4 +36,9 @@ test("只有 active 账号才启边端巡检；暂停/未登记都不开", () =>
     ),
     true,
   );
+  // 仅有暂停号时不得启页；与 pickAccountId 不再回退到暂停号一致。
+  assert.equal(
+    platformEdgeEnabled([{ platform_code: "douyin", automation_status: "paused" }], "douyin"),
+    false,
+  );
 });
