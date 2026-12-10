@@ -707,12 +707,12 @@ export class MessageService {
         },
       });
     }
-    // 转人工前先对客发安抚/确认；仅 ai 模式发（已 pending_human 不重复刷）。
+    // 转人工前先按本句对客作答/安抚再出站。ai 与 pending_human（未 claim）都发，避免待接管后新消息哑巴超时。
     const speakThenHandover =
       plan.status === "handover" &&
       Boolean(plan.suggestionText) &&
       !isInternalHandoverDraft(plan.suggestionText) &&
-      conversation.serviceMode === "ai";
+      (conversation.serviceMode === "ai" || conversation.serviceMode === "pending_human");
     if (message && plan.status === "suggestion" && plan.suggestionText) {
       await this.enqueueWhitelistAutoSend({
         brandId: conversation.brandId,
@@ -918,7 +918,7 @@ export class MessageService {
           { role: "system", content: handoverCareSystemPrompt() },
           {
             role: "user",
-            content: `顾客原话：\n${input.customerText.trim() || "（需要人工协助）"}\n\n请写对客安抚回复。`,
+            content: `顾客原话：\n${input.customerText.trim() || "（需要人工协助）"}\n\n请针对这句话写对客回复，并说明已转同事跟进。`,
           },
         ],
         maxTokens: 220,
