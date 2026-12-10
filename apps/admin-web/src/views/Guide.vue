@@ -161,9 +161,10 @@
         <ol class="inner">
           <li>登记：选平台 → 显示名（本系统好认即可）→ 平台标识（唯一备注，如 <code>meituan-test</code>，不是密码）。</li>
           <li>新号默认<strong>暂停</strong>；本机已登录对应平台后点<strong>启用</strong>。</li>
+          <li>暂停某一平台后，边端<strong>不再启动/巡检</strong>该平台（不开页、不读列表、不入库）；另一平台启用则照常。</li>
           <li>风控暂停需「恢复」并写原因；登录失效/页面失效不能硬点恢复。</li>
         </ol>
-        <p><strong>注意：</strong>未启用时边端会报 <code>meituan=missing</code> / <code>no_lease</code>，只读不入库。</p>
+        <p><strong>注意：</strong>未启用时闸门日志为 <code>meituan=paused</code> / <code>missing</code>；启用且租约正常为 <code>lease_ok</code>。</p>
       </article>
 
       <article class="mod">
@@ -187,7 +188,7 @@
           <li>客服机装 Node.js 22+（<code>corepack enable</code>）和 Chrome。</li>
           <li>本页下载安装包并解压；对「本机边端」签发令牌（只显示一次）。</li>
           <li>解压目录 <code>1-setup.bat</code> 填云端地址与令牌；日常 <code>2-start.bat</code>；卡住用 <code>4-restart.bat</code>。</li>
-          <li>看闸门日志：<code>meituan=lease_ok</code>、<code>auto_send</code>、白名单是否为空。</li>
+          <li>看闸门日志：<code>meituan=lease_ok|paused|missing</code>、<code>auto_send</code>、白名单是否为空。</li>
         </ol>
         <p><strong>注意：</strong>同时只能一台在线；冷备保持停用；包内不含令牌/密码。</p>
       </article>

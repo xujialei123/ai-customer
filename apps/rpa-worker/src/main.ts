@@ -37,6 +37,7 @@ import {
   postMeituanMessages,
   postProbeReport,
   postRecordingCapture,
+  platformEdgeEnabled,
   pullCloud,
   pullSendTasks,
   type CloudView,
@@ -188,7 +189,7 @@ async function patrol(): Promise<void> {
   }
 }
 
-/** 看一轮已注册的 active 平台。当前前台 tab 有未读就先清完再切。这一轮只读列表，不点开会话、不点发送。 */
+/** 看一轮已启用的平台。暂停的账号对应平台不打开、不读列表、不排班。当前前台有未读就先清完再切。 */
 async function inspectOnce(now: number): Promise<Round> {
   const launch = await ensureDebugChrome({ endpoint: cdp, profileDir, chromePath: process.env.EDGE_CHROME_PATH });
   if (launch.status === "missing-binary") {
@@ -205,8 +206,10 @@ async function inspectOnce(now: number): Promise<Round> {
     douyinMisses = 0;
     return emptyRound(false, "Chrome 未附着");
   }
+  const meituanEnabled = platformEdgeEnabled(cloud.accounts, "meituan");
+  const douyinEnabled = platformEdgeEnabled(cloud.accounts, "douyin");
   let pages = await session.listPages();
-  pages = await ensurePlatformTabs(pages, now);
+  pages = await ensurePlatformTabs(pages, now, { meituan: meituanEnabled, douyin: douyinEnabled });
   const targets = targetsOf(pages);
   const detection = detectFromTargets(targets);
   noteUnknownHosts(detection.unknown_tab_hosts);
@@ -216,19 +219,22 @@ async function inspectOnce(now: number): Promise<Round> {
   let meituanRows: { name: string; unread: number; pendingReply: boolean }[] = [];
   let meituanListReady = false;
 
-  if (meituan === "ready" && meituanPage) {
+  if (meituanEnabled && meituan === "ready" && meituanPage) {
     const read = await readMeituanList(meituanPage.page);
     if (read.structure === "missing" && !read.login) meituanMisses += 1;
     else meituanMisses = 0;
     meituan = pageStateAfterRead(meituan, read, meituanMisses);
     meituanListReady = read.structure === "list";
     meituanRows = read.rows;
+  } else if (!meituanEnabled) {
+    meituanMisses = 0;
   }
 
   const audienceScope = { audience: cloud.audience, names: cloud.names };
   const meituanRowsForBusy = softenRecentlySent(meituanRows, now);
   const meituanBusy =
-    meituan === "ready"
+    meituanEnabled
+    && meituan === "ready"
     && meituanListReady
     && listNeedsAttentionScoped(meituanRowsForBusy, audienceScope);
 
@@ -236,16 +242,19 @@ async function inspectOnce(now: number): Promise<Round> {
   let douyinRows: { name: string; unread: number; pendingReply: boolean }[] = [];
   let douyinList: Awaited<ReturnType<typeof readDouyinList>> | null = null;
   const douyinPage = pickOpenPage(pages, "douyin");
-  if (douyinPage && douyin !== "login_required") {
+  if (douyinEnabled && douyinPage && douyin !== "login_required") {
     douyinList = await readDouyinList(douyinPage.page);
     if (douyinList.structure === "missing" && !douyinList.login && !douyinList.broken) douyinMisses += 1;
     else douyinMisses = 0;
     douyin = pageStateAfterRead(douyin, douyinList, douyinMisses);
     douyinRows = douyinList.rows;
+  } else if (!douyinEnabled) {
+    douyinMisses = 0;
   }
   const douyinNames = douyinRows.filter((row) => !isDouyinListNoise(row.name));
   const douyinBusy =
-    douyin === "ready"
+    douyinEnabled
+    && douyin === "ready"
     && douyinList?.structure === "list"
     && listNeedsAttentionScoped(douyinNames, audienceScope);
 
@@ -253,29 +262,36 @@ async function inspectOnce(now: number): Promise<Round> {
   const seenTab = await detectCurrentTab(pages);
   const currentTab = seenTab !== "none" ? seenTab : foreground;
   if (currentTab !== "none") foreground = currentTab;
+  // 暂停平台对排班视为 absent，避免焦点切过去白跑。
   const plan = planPatrol({
-    meituan,
-    douyin,
+    meituan: meituanEnabled ? meituan : "absent",
+    douyin: douyinEnabled ? douyin : "absent",
     meituanBusy,
-    meituanListReady: meituan === "ready" ? meituanListReady : true,
+    meituanListReady: meituanEnabled && meituan === "ready" ? meituanListReady : true,
     douyinBusy,
-    currentTab,
+    currentTab: meituanEnabled || douyinEnabled
+      ? (currentTab === "meituan" && !meituanEnabled
+        ? "none"
+        : currentTab === "douyin" && !douyinEnabled
+          ? "none"
+          : currentTab)
+      : "none",
     now,
-    douyinCooldownUntil,
+    douyinCooldownUntil: douyinEnabled ? douyinCooldownUntil : 0,
   });
 
-  if (plan.focus === "meituan" && meituanPage) await show("meituan", meituanPage);
-  if (plan.focus === "douyin" && douyinPage) await show("douyin", douyinPage);
+  if (plan.focus === "meituan" && meituanEnabled && meituanPage) await show("meituan", meituanPage);
+  if (plan.focus === "douyin" && douyinEnabled && douyinPage) await show("douyin", douyinPage);
 
   let meituanUploads: IngressDraft[] = [];
-  if (meituanListReady && meituanPage) {
+  if (meituanEnabled && meituanListReady && meituanPage) {
     const read = await collectMeituan(meituanPage.page, meituanRowsForBusy, now);
     meituanUploads = read.uploads;
     if (read.opened) log.info(`打开美团会话 ${read.opened}，只读气泡，不发送`);
   }
 
   let douyinUploads: IngressDraft[] = [];
-  if (douyinPage && douyinList && douyin !== "login_required") {
+  if (douyinEnabled && douyinPage && douyinList && douyin !== "login_required") {
     // 空闲看完才进冷却；还有未读则清冷却，下一轮继续留在抖音。
     if (plan.focus === "douyin" && (douyinList.structure === "list" || douyinList.login || douyinList.broken)) {
       douyinCooldownUntil = douyinBusy ? 0 : now + douyinCooldownMs;
@@ -306,25 +322,37 @@ async function inspectOnce(now: number): Promise<Round> {
     cloud.audience === "whitelist" && (meituanBusy || douyinBusy)
       ? "，仅白名单未读占平台"
       : "";
+  const pausedNote = [
+    pauseSkipNote("meituan", meituanEnabled),
+    pauseSkipNote("douyin", douyinEnabled),
+  ].filter(Boolean).join("；");
+  const reasonBase = pausedNote && plan.reason === "没有可巡检的客服页"
+    ? pausedNote
+    : `${plan.reason}${counted}${scopeNote}${recordedNote}${pausedNote ? `；${pausedNote}` : ""}`;
   return finish(
     true,
     meituan,
     douyin,
     plan.focus,
-    `${plan.reason}${counted}${scopeNote}${recordedNote}`,
+    reasonBase,
     uploads,
     detection.detected_platforms,
     detection.unknown_tab_hosts,
   );
 }
 
-/** 只为 registry 里 capability=active 的平台补入口。指纹占位平台绝不开标签。 */
-async function ensurePlatformTabs(pages: OpenPage[], now: number): Promise<OpenPage[]> {
+/** 只为「账号已启用」的平台补入口。暂停/未登记的不开标签；指纹占位平台绝不开。 */
+async function ensurePlatformTabs(
+  pages: OpenPage[],
+  now: number,
+  enabled: { meituan: boolean; douyin: boolean },
+): Promise<OpenPage[]> {
   const closed = await closeExtraEntries(pages);
   if (closed) pages = await session.listPages();
   let changed = false;
   for (const def of activePlatforms()) {
     if (def.code === "meituan") {
+      if (!enabled.meituan) continue;
       if (!pages.some((item) => isMeituanEntryUrl(item.url))) {
         await session.open(def.resolveOpenUrl?.(profileDir) ?? MEITUAN_WORKBENCH_URL);
         changed = true;
@@ -332,6 +360,7 @@ async function ensurePlatformTabs(pages: OpenPage[], now: number): Promise<OpenP
       continue;
     }
     if (def.code === "douyin") {
+      if (!enabled.douyin) continue;
       const douyin = pages.find((item) => isDouyinEntryUrl(item.url));
       if (!douyin) {
         await session.open(def.resolveOpenUrl?.(profileDir) ?? DOUYIN_HOME_URL);
@@ -358,6 +387,14 @@ async function ensurePlatformTabs(pages: OpenPage[], now: number): Promise<OpenP
   if (!changed) return pages;
   await sleep(1200);
   return session.listPages();
+}
+
+/** 已登记但未启用时写进巡检原因，方便对照平台账号页。 */
+function pauseSkipNote(code: "meituan" | "douyin", enabled: boolean): string {
+  if (enabled) return "";
+  const has = cloud.accounts.some((account) => account.platform_code === code);
+  if (!has) return "";
+  return code === "meituan" ? "美团账号已暂停，不启页不巡检" : "抖音账号已暂停，不启页不巡检";
 }
 
 /** 关掉同一平台多开的标签。抖音留下顾客咨询页，避免把刚打开的工作台当成多余标签关掉。 */
@@ -629,14 +666,23 @@ function logCloudGates(view: CloudView): void {
     `auto_send=${view.autoSend ? "on" : "off"}`,
     `audience=${view.audience}`,
     `names=${view.names.length}`,
-    `meituan=${view.meituanAccountId ? (view.meituanLeaseHeld ? "lease_ok" : "no_lease") : "missing"}`,
-    `douyin=${view.douyinAccountId ? (view.douyinLeaseHeld ? "lease_ok" : "no_lease") : "missing"}`,
+    `meituan=${platformGateLabel(view, "meituan")}`,
+    `douyin=${platformGateLabel(view, "douyin")}`,
   ].join(" ");
   if (line === lastGateLine) return;
   lastGateLine = line;
   log.info(
     `云端闸门 ${line}${view.names.length ? `；白名单=[${view.names.slice(0, 8).join("、")}]` : "；白名单为空（不会点开/入库）"}`,
   );
+}
+
+/** missing=未登记；paused=有号但未启用；lease_ok/no_lease=已启用后的租约。 */
+function platformGateLabel(view: CloudView, code: "meituan" | "douyin"): string {
+  const matched = view.accounts.filter((account) => account.platform_code === code);
+  if (matched.length === 0) return "missing";
+  if (!matched.some((account) => account.automation_status === "active")) return "paused";
+  const held = code === "meituan" ? view.meituanLeaseHeld : view.douyinLeaseHeld;
+  return held ? "lease_ok" : "no_lease";
 }
 
 /**
@@ -753,9 +799,11 @@ async function processOutboundSends(): Promise<void> {
   if (!apiBase || !workerToken) return;
   const pulled = await pullSendTasks({ apiBase, token: workerToken });
   if (pulled.tasks.length === 0) return;
+  const meituanEnabled = platformEdgeEnabled(cloud.accounts, "meituan");
+  const douyinEnabled = platformEdgeEnabled(cloud.accounts, "douyin");
   const pages = await session.listPages();
-  const meituanPage = pickOpenPage(pages, "meituan");
-  const douyinPage = pickOpenPage(pages, "douyin");
+  const meituanPage = meituanEnabled ? pickOpenPage(pages, "meituan") : undefined;
+  const douyinPage = douyinEnabled ? pickOpenPage(pages, "douyin") : undefined;
   for (const task of pulled.tasks) {
     if (!task.may_send) continue;
     const text = String(task.payload?.text ?? "").trim();
@@ -766,7 +814,7 @@ async function processOutboundSends(): Promise<void> {
       continue;
     }
     if (platform === "douyin") {
-      if (!douyinPage) {
+      if (!douyinEnabled || !douyinPage) {
         await ackSendTask({ apiBase, token: workerToken, taskId: task.id, result: "not_sent", bubbleSeen: false, errorCode: "douyin_page_missing" });
         continue;
       }
@@ -784,7 +832,7 @@ async function processOutboundSends(): Promise<void> {
       continue;
     }
     if (platform === "meituan" || !platform) {
-      if (!meituanPage) {
+      if (!meituanEnabled || !meituanPage) {
         await ackSendTask({ apiBase, token: workerToken, taskId: task.id, result: "not_sent", bubbleSeen: false, errorCode: "meituan_page_missing" });
         continue;
       }

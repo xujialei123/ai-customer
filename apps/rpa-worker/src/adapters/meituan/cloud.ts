@@ -77,6 +77,19 @@ interface HeartbeatResponse {
   }[];
 }
 
+/**
+ * 边端是否应打开标签并巡检该平台。
+ * 仅当本品牌存在 automation_status=active 的账号时为真；暂停/风控/未登记都不启动。
+ */
+export function platformEdgeEnabled(
+  accounts: { platform_code: string; automation_status?: string }[],
+  platformCode: string,
+): boolean {
+  return accounts.some(
+    (account) => account.platform_code === platformCode && account.automation_status === "active",
+  );
+}
+
 /** 心跳带回本品牌的平台账号和自动回复范围，边端不用自己猜该入库到哪。 */
 export async function pullCloud(input: {
   apiBase: string;
