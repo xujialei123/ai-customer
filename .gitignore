@@ -14,9 +14,10 @@ apps/*/.tsbuildinfo
 packages/*/.tsbuildinfo
 .prisma/
 backups/
-# 边端打包临时目录不入库；预构建 zip 要带上，方便 Linux 部署机直接给管理端下载。
+# 边端打包临时目录不入库；预构建 zip / Windows 安装包要带上，方便 Linux 部署机直接下载。
 artifacts/**
 !artifacts/edge-runtime-win.zip
+!artifacts/AIC-Edge-Setup-x64.exe
 logs/*
 !logs/.gitkeep
 

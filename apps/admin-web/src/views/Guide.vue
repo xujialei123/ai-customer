@@ -55,7 +55,7 @@
           <router-link class="goto" to="/knowledge">去配置</router-link>
         </li>
         <li>
-          <strong>边端</strong> → 下载安装包 → 签发令牌 → 客服机 <code>1-setup.bat</code> → <code>2-start.bat</code>
+          <strong>边端</strong> → 下载 Windows 安装包或 ZIP → 签发令牌 → 客服机安装/启动
           <router-link class="goto" to="/edge">去配置</router-link>
         </li>
         <li>
@@ -185,9 +185,9 @@
         <p><strong>干什么：</strong>管理客服 Windows 上的 RPA 进程：下载安装包、签发注册令牌、看在线/页面状态。</p>
         <p><strong>怎么用：</strong></p>
         <ol class="inner">
-          <li>客服机装 Node.js 22+（<code>corepack enable</code>）和 Chrome。</li>
-          <li>本页下载安装包并解压；对「本机边端」签发令牌（只显示一次）。</li>
-          <li>解压目录 <code>1-setup.bat</code> 填云端地址与令牌；日常 <code>2-start.bat</code>；卡住用 <code>4-restart.bat</code>。</li>
+          <li>客服机装 Chrome。推荐「Windows 安装包」（自带 Node）；或「ZIP 脚本包」（需本机 Node 22+）。</li>
+          <li>安装包：双击 Setup → 开始菜单打开 AIC Edge。ZIP：解压后 <code>1-setup.bat</code> / <code>2-start.bat</code>。</li>
+          <li>对「本机边端」签发令牌（只显示一次），按提示填云端地址与令牌。</li>
           <li>看闸门日志：<code>meituan=lease_ok|paused|missing</code>、<code>auto_send</code>、白名单是否为空。</li>
         </ol>
         <p><strong>注意：</strong>同时只能一台在线；冷备保持停用；包内不含令牌/密码。</p>

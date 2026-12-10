@@ -57,18 +57,12 @@ export class RpaService {
    * 优先 EDGE_RUNTIME_ZIP；否则仓库/部署根下 artifacts/edge-runtime-win.zip。
    */
   resolveEdgeRuntimeZipPath(): string {
-    const configured = this.env.edgeRuntimeZip?.trim();
-    if (configured) return isAbsolute(configured) ? configured : join(process.cwd(), configured);
-    // API 常在 apps/api 下启动；向上找带 artifacts 或 package.json 的根。
-    let dir = process.cwd();
-    for (let i = 0; i < 6; i += 1) {
-      const candidate = join(dir, "artifacts", "edge-runtime-win.zip");
-      if (existsSync(candidate)) return candidate;
-      const parent = join(dir, "..");
-      if (parent === dir) break;
-      dir = parent;
-    }
-    return join(process.cwd(), "artifacts", "edge-runtime-win.zip");
+    return this.resolveArtifactPath(this.env.edgeRuntimeZip, "edge-runtime-win.zip");
+  }
+
+  /** 边端 Windows 安装包。优先 EDGE_INSTALLER_EXE；否则 artifacts/AIC-Edge-Setup-x64.exe。 */
+  resolveEdgeInstallerExePath(): string {
+    return this.resolveArtifactPath(this.env.edgeInstallerExe, "AIC-Edge-Setup-x64.exe");
   }
 
   requireEdgeRuntimeZipPath(): string {
@@ -77,10 +71,44 @@ export class RpaService {
       throw new ApiException(
         HttpStatus.NOT_FOUND,
         "edge_kit_missing",
-        "边端安装包缺失。请确认仓库含 artifacts/edge-runtime-win.zip（Windows 上 pnpm edge:pack 后提交），或配置 EDGE_RUNTIME_ZIP。",
+        "边端 ZIP 脚本包缺失。请确认仓库含 artifacts/edge-runtime-win.zip（Windows 上 pnpm edge:pack 后提交），或配置 EDGE_RUNTIME_ZIP。",
       );
     }
     return path;
+  }
+
+  requireEdgeInstallerExePath(): string {
+    const path = this.resolveEdgeInstallerExePath();
+    if (!existsSync(path)) {
+      throw new ApiException(
+        HttpStatus.NOT_FOUND,
+        "edge_installer_missing",
+        "边端 Windows 安装包缺失。请在 Windows 执行 pnpm edge:pack:installer 并提交 artifacts/AIC-Edge-Setup-x64.exe，或配置 EDGE_INSTALLER_EXE。",
+      );
+    }
+    return path;
+  }
+
+  /** 管理端展示两种包是否可下载。 */
+  edgeKitAvailability() {
+    return {
+      zip: existsSync(this.resolveEdgeRuntimeZipPath()),
+      installer: existsSync(this.resolveEdgeInstallerExePath()),
+    };
+  }
+
+  private resolveArtifactPath(configured: string | undefined, fileName: string): string {
+    const trimmed = configured?.trim();
+    if (trimmed) return isAbsolute(trimmed) ? trimmed : join(process.cwd(), trimmed);
+    let dir = process.cwd();
+    for (let i = 0; i < 6; i += 1) {
+      const candidate = join(dir, "artifacts", fileName);
+      if (existsSync(candidate)) return candidate;
+      const parent = join(dir, "..");
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return join(process.cwd(), "artifacts", fileName);
   }
 
   async list(actor: AuthUser) {

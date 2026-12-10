@@ -76,7 +76,14 @@ export class RpaController {
     return this.rpa.disable(request.user!, id, request.ip);
   }
 
-  /** 管理端下载边端便携安装包（需登录）。 */
+  /** 两种安装包是否可下：zip 脚本包 / Windows 安装程序。 */
+  @Get("rpa/edge-kit/status")
+  @RequirePermissions("rpa.read")
+  edgeKitStatus() {
+    return this.rpa.edgeKitAvailability();
+  }
+
+  /** 管理端下载边端 ZIP 脚本包（需本机 Node，解压后跑 bat）。 */
   @Get("rpa/edge-kit")
   @RequirePermissions("rpa.read")
   downloadEdgeKit() {
@@ -86,6 +93,20 @@ export class RpaController {
     return new StreamableFile(stream, {
       type: "application/zip",
       disposition: `attachment; filename="aic-edge-win.zip"`,
+      length: size,
+    });
+  }
+
+  /** 管理端下载 Windows 独立安装包（自带 Node，双击 Setup）。 */
+  @Get("rpa/edge-kit/installer")
+  @RequirePermissions("rpa.read")
+  downloadEdgeInstaller() {
+    const path = this.rpa.requireEdgeInstallerExePath();
+    const size = statSync(path).size;
+    const stream = createReadStream(path);
+    return new StreamableFile(stream, {
+      type: "application/octet-stream",
+      disposition: `attachment; filename="AIC-Edge-Setup-x64.exe"`,
       length: size,
     });
   }

@@ -5,23 +5,32 @@
         <h2>边端</h2>
         <p class="desc">生产只使用一台客服电脑跑边端。关掉后约 30 秒变离线。本页不发送消息，也不保存平台密码。</p>
       </div>
-      <el-button v-if="canRead" type="primary" :loading="downloading" @click="downloadKit">下载边端安装包</el-button>
+      <div v-if="canRead" class="head-actions">
+        <el-button type="primary" :loading="downloadingInstaller" :disabled="kitStatus.installer === false" @click="downloadInstaller">
+          下载 Windows 安装包
+        </el-button>
+        <el-button :loading="downloadingZip" :disabled="kitStatus.zip === false" @click="downloadZip">
+          下载 ZIP 脚本包
+        </el-button>
+      </div>
     </div>
 
     <section class="page-card">
-      <h3 class="section-title">客服机怎么开（尽量少敲命令）</h3>
+      <h3 class="section-title">客服机怎么开（两种安装方式）</h3>
       <ol class="guide-list">
-        <li>本机先装好 <strong>Node.js 22+</strong>（执行一次 <code>corepack enable</code>）和 <strong>Chrome</strong>。</li>
-        <li>在本页点 <strong>下载边端安装包</strong>，解压到固定目录（如 <code>D:\aic-edge</code>）。</li>
+        <li>本机先装好 <strong>Chrome</strong>。推荐用 <strong>Windows 安装包</strong>（自带 Node，双击 Setup）；也可下 <strong>ZIP 脚本包</strong>（需本机 Node.js 22+，解压后跑 bat）。</li>
+        <li>
+          <strong>Windows 安装包：</strong>下载 <code>AIC-Edge-Setup-x64.exe</code> → 双击安装 → 开始菜单打开 AIC Edge → 填云端地址与令牌。
+        </li>
+        <li>
+          <strong>ZIP 脚本包：</strong>下载解压到固定目录（如 <code>D:\aic-edge</code>）→ 双击 <strong>1-setup.bat</strong> 填地址与令牌 → 日常 <strong>2-start.bat</strong>。
+        </li>
         <li>对「本机边端」点 <strong>签发令牌</strong>，复制注册令牌（只显示一次）。</li>
-        <li>解压目录双击 <strong>1-setup.bat</strong>（或「首次配置.bat」）：填云端地址（本站）和令牌；首次会自动装依赖。</li>
-        <li>以后每天双击 <strong>2-start.bat</strong>；卡住用 <strong>4-restart.bat</strong>；只关边端用 <strong>3-stop.bat</strong>。</li>
-        <li>Chrome 里保持经营宝/来客已登录。</li>
-        <li>完整管理员说明见侧栏 <router-link class="guide-link" to="/guide">使用引导</router-link>。</li>
+        <li>Chrome 里保持经营宝/来客已登录；完整说明见侧栏 <router-link class="guide-link" to="/guide">使用引导</router-link>。</li>
       </ol>
       <p class="hint">
-        边端必须在能打开平台客服页的那台 Windows 上跑，不能在纯网页里远程启动。
-        同一时间只能一台在线。安装包不含令牌和密码；详见包内 <code>说明.txt</code>。
+        边端必须在能打开平台客服页的那台 Windows 上跑。同一时间只能一台在线。
+        安装包不含令牌和密码。已用 ZIP 的机器改用安装包前，先停掉旧边端。
       </p>
     </section>
 
@@ -79,7 +88,7 @@
         <el-button type="primary" :disabled="!tokenDialog.token" @click="copyToken">复制令牌</el-button>
       </div>
       <p class="token-hint">
-        到客服机解压目录双击「首次配置.bat」（或 1-setup.bat），按提示粘贴云端地址和此令牌。
+        Windows 安装包：启动后按提示粘贴云端地址和此令牌。ZIP 脚本包：解压目录双击「首次配置.bat」粘贴。
       </p>
       <template #footer>
         <el-button @click="tokenDialog.visible = false">关闭</el-button>
@@ -112,7 +121,12 @@ const session = useSession();
 const canRead = computed(() => session.permissions.includes("rpa.read"));
 const canWrite = computed(() => session.permissions.includes("rpa.write"));
 const rows = ref<WorkerRow[]>([]);
-const downloading = ref(false);
+const downloadingZip = ref(false);
+const downloadingInstaller = ref(false);
+const kitStatus = reactive<{ zip: boolean | null; installer: boolean | null }>({
+  zip: null,
+  installer: null,
+});
 const issuingId = ref("");
 const tokenDialog = reactive({
   visible: false,
@@ -124,11 +138,22 @@ async function load(): Promise<void> {
   rows.value = (await api<{ items: WorkerRow[] }>("/api/v1/rpa/workers")).items;
 }
 
-async function downloadKit(): Promise<void> {
-  if (downloading.value) return;
-  downloading.value = true;
+async function loadKitStatus(): Promise<void> {
   try {
-    const response = await fetch("/api/v1/rpa/edge-kit", {
+    const status = await api<{ zip: boolean; installer: boolean }>("/api/v1/rpa/edge-kit/status");
+    kitStatus.zip = status.zip;
+    kitStatus.installer = status.installer;
+  } catch {
+    kitStatus.zip = null;
+    kitStatus.installer = null;
+  }
+}
+
+async function downloadBinary(path: string, fileName: string, loading: typeof downloadingZip): Promise<void> {
+  if (loading.value) return;
+  loading.value = true;
+  try {
+    const response = await fetch(path, {
       headers: { authorization: `Bearer ${accessToken()}` },
     });
     if (!response.ok) {
@@ -145,17 +170,25 @@ async function downloadKit(): Promise<void> {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "aic-edge-win.zip";
+    anchor.download = fileName;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-    ElMessage.success("已开始下载边端安装包");
+    ElMessage.success(`已开始下载 ${fileName}`);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "下载失败");
   } finally {
-    downloading.value = false;
+    loading.value = false;
   }
+}
+
+function downloadZip(): Promise<void> {
+  return downloadBinary("/api/v1/rpa/edge-kit", "aic-edge-win.zip", downloadingZip);
+}
+
+function downloadInstaller(): Promise<void> {
+  return downloadBinary("/api/v1/rpa/edge-kit/installer", "AIC-Edge-Setup-x64.exe", downloadingInstaller);
 }
 
 async function issue(id: string): Promise<void> {
@@ -212,12 +245,18 @@ function pageText(page: string): string {
 
 onMounted(() => {
   void load();
+  void loadKitStatus();
   timer = window.setInterval(() => void load(), 10_000);
 });
 onUnmounted(() => window.clearInterval(timer));
 </script>
 
 <style scoped>
+.head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .section-title {
   margin: 0 0 12px;
   font-size: 15px;

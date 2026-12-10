@@ -56,6 +56,7 @@ execFileSync(compiler, ["/nologo", "/target:winexe", "/platform:x64", "/codepage
 const output = join(artifacts, "AIC-Edge-Setup-x64.exe");
 cpSync(installer, output);
 console.log(`已生成 ${output}`);
+console.log("请提交 artifacts/AIC-Edge-Setup-x64.exe，便于 Linux 部署机给管理端「Windows 安装包」下载。");
 
 function copyDependencies(source, target, ancestors) {
   const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8"));

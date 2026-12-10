@@ -57,6 +57,8 @@ export class AppEnv {
   logDir?: string;
   /** 边端便携 zip 路径；默认仓库/部署根下 artifacts/edge-runtime-win.zip */
   edgeRuntimeZip?: string;
+  /** 边端 Windows 安装包 exe；默认 artifacts/AIC-Edge-Setup-x64.exe */
+  edgeInstallerExe?: string;
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
@@ -89,6 +91,8 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   env.embeddingDimensions = Number.isInteger(dims) && dims > 0 ? dims : 1024;
   env.logLevel = emptyToUndefined(source.LOG_LEVEL);
   env.logDir = source.LOG_DIR !== undefined ? source.LOG_DIR.trim() : undefined;
+  env.edgeRuntimeZip = emptyToUndefined(source.EDGE_RUNTIME_ZIP);
+  env.edgeInstallerExe = emptyToUndefined(source.EDGE_INSTALLER_EXE);
   return env;
 }
 
