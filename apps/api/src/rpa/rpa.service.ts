@@ -77,7 +77,7 @@ export class RpaService {
       throw new ApiException(
         HttpStatus.NOT_FOUND,
         "edge_kit_missing",
-        "边端安装包尚未生成。请运维执行 pnpm edge:pack，或配置 EDGE_RUNTIME_ZIP。",
+        "边端安装包缺失。请确认仓库含 artifacts/edge-runtime-win.zip（Windows 上 pnpm edge:pack 后提交），或配置 EDGE_RUNTIME_ZIP。",
       );
     }
     return path;

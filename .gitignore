@@ -14,7 +14,9 @@ apps/*/.tsbuildinfo
 packages/*/.tsbuildinfo
 .prisma/
 backups/
-artifacts/
+# 边端打包临时目录不入库；预构建 zip 要带上，方便 Linux 部署机直接给管理端下载。
+artifacts/**
+!artifacts/edge-runtime-win.zip
 logs/*
 !logs/.gitkeep
 

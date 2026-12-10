@@ -105,7 +105,7 @@ const zipStat = statSync(outZip);
 console.log("");
 console.log(`已生成目录：${outDir}`);
 console.log(`已生成压缩包：${outZip}（${Math.round(zipStat.size / 1024)} KB）`);
-console.log("请确认包内没有 .env。管理端「边端」页可下载此 zip。");
+console.log("请确认包内没有 .env。请提交 artifacts/edge-runtime-win.zip，便于 Linux 部署机直接给管理端下载。");
 
 function copyPackage(name) {
   const src = join(root, "packages", name);
