@@ -149,7 +149,9 @@ createServer((_request, response) => {
   response.setHeader("content-type", "application/json");
   response.end(JSON.stringify({ data: { role: "rpa-worker", pid: process.pid, auto_send: cloud.autoSend, ...latest }, error: null }));
 }).listen(port, () => {
-  log.info(`边端已监听 ${port}。每 ${pollMs / 1000} 秒巡检一次；人工回复会点发送，AI 发送仍需管理端自动发送开闸。`);
+  log.info(
+    `边端已监听 ${port}，云端 ${apiBase || "未配置"}。每 ${pollMs / 1000} 秒巡检一次；人工回复会点发送，AI 发送仍需管理端自动发送开闸。`,
+  );
 });
 
 void startEdge();
@@ -736,17 +738,16 @@ function counts(label: string, rows: { unread: number; pendingReply: boolean }[]
 let lastGateLine = "";
 /** 心跳后打一次闸门摘要，方便对照「不切会话 / 不自动发」。 */
 function logCloudGates(view: CloudView): void {
-  const statusOf = (code: string) =>
-    view.accounts
-      .filter((account) => account.platform_code === code)
-      .map((account) => account.automation_status || "unknown")
-      .join("/") || "none";
+  const accountSummary = view.accounts
+    .map((account) => `${account.platform_code}:${account.automation_status || "?"}:${account.id.slice(0, 8)}`)
+    .join(",");
   const line = [
     `auto_send=${view.autoSend ? "on" : "off"}`,
     `audience=${view.audience}`,
     `names=${view.names.length}`,
-    `meituan=${platformGateLabel(view, "meituan")}(${statusOf("meituan")})`,
-    `douyin=${platformGateLabel(view, "douyin")}(${statusOf("douyin")})`,
+    `meituan=${platformGateLabel(view, "meituan")}`,
+    `douyin=${platformGateLabel(view, "douyin")}`,
+    `accounts=[${accountSummary || "none"}]`,
   ].join(" ");
   if (line === lastGateLine) return;
   lastGateLine = line;
