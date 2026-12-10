@@ -22,6 +22,7 @@ internal static class Setup
             var runtime = Path.Combine(home, "runtime-" + Guid.NewGuid().ToString("N"));
             Extract(runtime);
             var launcher = Path.Combine(runtime, "start.cmd");
+            var reconfigure = Path.Combine(runtime, "reconfigure.cmd");
             var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
             var shellType = Type.GetTypeFromProgID("WScript.Shell", true);
             dynamic shell = Activator.CreateInstance(shellType);
@@ -29,8 +30,12 @@ internal static class Setup
             shortcut.TargetPath = launcher;
             shortcut.WorkingDirectory = runtime;
             shortcut.Save();
+            dynamic setupShortcut = shell.CreateShortcut(Path.Combine(programs, "AIC Edge 重新配置.lnk"));
+            setupShortcut.TargetPath = reconfigure;
+            setupShortcut.WorkingDirectory = runtime;
+            setupShortcut.Save();
 
-            var answer = MessageBox.Show("安装完成。是否现在打开边端？", "AIC Edge",
+            var answer = MessageBox.Show("安装完成。是否现在打开边端？\n首次会询问管理后台地址和注册令牌。", "AIC Edge",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (answer == DialogResult.Yes)
                 Process.Start(new ProcessStartInfo(launcher) { WorkingDirectory = runtime, UseShellExecute = true });

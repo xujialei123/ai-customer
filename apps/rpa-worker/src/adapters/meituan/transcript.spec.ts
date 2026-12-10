@@ -151,6 +151,50 @@ test("白名单外的待回复不点开，冷却没到也不点", () => {
   });
   assert.equal(skipped.open, null);
   assert.match(skipped.reason, /白名单/);
+  // 当前仍有待回复且已入库：先不切，避免两人来回抢
+  const hold = decideMeituanOpen({
+    rows: [
+      { name: "AXw710416874", unread: 1, pendingReply: true },
+      { name: "QdN473687011", unread: 1, pendingReply: true },
+    ],
+    openCustomer: "AXw710416874",
+    audience: "all",
+    names: [],
+    now: 70_000,
+    lastOpenAt: 0,
+    cooldownMs: 4_000,
+    currentIngested: true,
+  });
+  assert.equal(hold.open, null);
+  assert.match(hold.reason, /已入库.*再切/);
+  // 当前待回复已消掉，才切下一位
+  assert.equal(nextMeituanOpen({
+    rows: [
+      { name: "AXw710416874", unread: 0, pendingReply: false },
+      { name: "QdN473687011", unread: 1, pendingReply: true },
+    ],
+    openCustomer: "AXw710416874",
+    audience: "all",
+    names: [],
+    now: 70_000,
+    lastOpenAt: 0,
+    cooldownMs: 4_000,
+    currentIngested: true,
+  }), "QdN473687011");
+  // 尚未入库时仍可点开（先采当前或切去能采的人）
+  assert.equal(nextMeituanOpen({
+    rows: [
+      { name: "AXw710416874", unread: 1, pendingReply: true },
+      { name: "QdN473687011", unread: 1, pendingReply: true },
+    ],
+    openCustomer: "",
+    audience: "all",
+    names: [],
+    now: 70_000,
+    lastOpenAt: 0,
+    cooldownMs: 4_000,
+    currentIngested: false,
+  }), "AXw710416874");
 });
 
 test("气泡采图排除头像与 data URI，保留内容图 URL", () => {

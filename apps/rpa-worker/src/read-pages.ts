@@ -7,6 +7,8 @@ export interface ListRead {
   broken: boolean;
   structure: "list" | "missing";
   rows: ListedSession[];
+  /** 列表里当前高亮/选中的会话昵称；气泡昵称读空时用来避免反复点同一个人。 */
+  activeName?: string;
 }
 
 /**
@@ -19,7 +21,7 @@ export async function readMeituanList(page: Page): Promise<ListRead> {
   }
   const top = await page.evaluate(readSrimList).catch(() => null);
   if (top?.structure === "list") {
-    return { login: false, broken: false, structure: "list", rows: top.rows };
+    return { login: false, broken: false, structure: "list", rows: top.rows, activeName: top.activeName || "" };
   }
   for (const frame of page.frames()) {
     if (frame === page.mainFrame()) continue;
@@ -27,7 +29,7 @@ export async function readMeituanList(page: Page): Promise<ListRead> {
     if (!inChat) continue;
     const old = await frame.evaluate(readDzimsList).catch(() => null);
     if (old?.structure === "list") {
-      return { login: false, broken: false, structure: "list", rows: old.rows };
+      return { login: false, broken: false, structure: "list", rows: old.rows, activeName: old.activeName || "" };
     }
   }
   return { login: false, broken: false, structure: "missing", rows: [] };
@@ -156,14 +158,15 @@ function looksLikeLogin(): boolean {
 }
 
 /** 新经营宝列表。sessionItem 前缀会变哈希，所以不用整段 class。 */
-function readSrimList(): { structure: "list" | "missing"; rows: ListedSession[] } {
+function readSrimList(): { structure: "list" | "missing"; rows: ListedSession[]; activeName: string } {
   const panel = document.querySelector("#session-list-panel, textarea[placeholder*='回复顾客']");
   const items = Array.from(document.querySelectorAll('[class*="sessionItem_"]')).filter((element) => {
     const className = String(element.className || "");
     return /sessionItem_[A-Za-z0-9_-]+/.test(className) && !/sessionItemWrapper/.test(className);
   });
-  if (!panel && items.length === 0) return { structure: "missing", rows: [] };
+  if (!panel && items.length === 0) return { structure: "missing", rows: [], activeName: "" };
   const rows: ListedSession[] = [];
+  let activeName = "";
   for (const element of items) {
     const nickname = (element.querySelector("[class*='sessionNickname_'], [class*='Nickname']")?.textContent || "").trim();
     const lines = (element.textContent || "").split(/\n/).map((line) => line.trim()).filter(Boolean);
@@ -181,16 +184,22 @@ function readSrimList(): { structure: "list" | "missing"; rows: ListedSession[] 
     if (!unread && /^\d{1,3}$/.test(summary)) unread = Number.parseInt(summary, 10) || 0;
     if (!unread && pendingReply) unread = 1;
     rows.push({ name, unread, pendingReply });
+    const className = String(element.className || "");
+    const selected =
+      element.getAttribute("aria-selected") === "true"
+      || /(?:^|[\s_-])(active|selected|current|checked|isActive|is-active|isSelected)(?:$|[\s_-])/i.test(className);
+    if (selected) activeName = name;
   }
-  return { structure: "list", rows };
+  return { structure: "list", rows, activeName };
 }
 
 /** 旧经营宝列表，跑在 name=chat 的 iframe 里。 */
-function readDzimsList(): { structure: "list" | "missing"; rows: ListedSession[] } {
+function readDzimsList(): { structure: "list" | "missing"; rows: ListedSession[]; activeName: string } {
   const items = Array.from(document.querySelectorAll(".chat-list-item"));
   const composer = document.querySelector("pre.dzim-chat-input-container");
-  if (items.length === 0 && !composer) return { structure: "missing", rows: [] };
+  if (items.length === 0 && !composer) return { structure: "missing", rows: [], activeName: "" };
   const rows: ListedSession[] = [];
+  let activeName = "";
   for (const element of items) {
     const name = (element.querySelector(".userinfo-username, [class*='username']")?.textContent || "").trim();
     if (!name) continue;
@@ -204,8 +213,12 @@ function readDzimsList(): { structure: "list" | "missing"; rows: ListedSession[]
     const pendingReply = !systemAssign && /待回复|未回复|超时未回|等待回复/.test(rowText);
     if (!unread && pendingReply) unread = 1;
     rows.push({ name, unread, pendingReply });
+    const className = String(element.className || "");
+    if (/(?:^|[\s_-])(active|selected|current)(?:$|[\s_-])/i.test(className) || element.getAttribute("aria-selected") === "true") {
+      activeName = name;
+    }
   }
-  return { structure: "list", rows };
+  return { structure: "list", rows, activeName };
 }
 
 /** 抖音会话卡。系统异常单独标坏页，空卡片列表不当成故障。 */

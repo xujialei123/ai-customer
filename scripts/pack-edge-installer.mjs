@@ -30,7 +30,7 @@ if (localLicense) {
     join(payload, "NODE-LICENSE.txt"), `https://raw.githubusercontent.com/nodejs/node/${process.version}/LICENSE`],
   { stdio: "inherit" });
 }
-for (const name of ["start.cmd", "setup.mjs", "说明.txt"]) {
+for (const name of ["start.cmd", "setup.mjs", "check-config.mjs", "reconfigure.cmd", "说明.txt"]) {
   cpSync(join(templates, name), join(payload, name));
 }
 cpSync(join(root, "scripts", "edge-enroll.mjs"), join(payload, "edge-enroll.mjs"));

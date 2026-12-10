@@ -26,6 +26,8 @@ export interface IngressResult {
   messageId?: string;
   conversationId?: string;
   reason?: string;
+  /** 便于边端入库后只对顾客入站跑建议，避免回读右侧气泡再次自动回复。 */
+  direction?: "in" | "out";
 }
 
 const KEY_SOURCE = { strong: "network", weak: "avatar", nickname_only: "provisional" } as const;
@@ -55,10 +57,16 @@ export async function acceptIngressBatch(
   const results: IngressResult[] = [];
   for (const item of input.items) {
     if (!item.platformConversationKey || !item.platformCustomerKey) {
-      results.push({ clientItemId: item.clientItemId, outcome: "rejected", reason: "缺少会话键或客户键" });
+      results.push({
+        clientItemId: item.clientItemId,
+        outcome: "rejected",
+        reason: "缺少会话键或客户键",
+        direction: item.direction,
+      });
       continue;
     }
-    results.push(await acceptOne(db, account, item, input.traceId));
+    const one = await acceptOne(db, account, item, input.traceId);
+    results.push({ ...one, direction: one.direction ?? item.direction });
   }
   return results;
 }
@@ -111,13 +119,18 @@ async function acceptOne(
     });
 
     if (item.direction === "out") {
+      // 边端右侧一律报 human，AI 待发送指纹是 ai：回声按正文匹配，避免回读出站被当成新消息再触发链路。
+      const normalizedOut = normalizeMessageText(item.contentText ?? "");
       const pending = await tx.message.findFirst({
         where: {
           conversationId: conversation.id,
           direction: "out",
           deliveryStatus: { in: ["pending", "sending"] },
-          dedupFingerprint: fingerprint,
+          ...(normalizedOut
+            ? { contentNormalized: normalizedOut }
+            : { dedupFingerprint: fingerprint }),
         },
+        orderBy: { createdAt: "desc" },
       });
       if (pending) {
         await tx.message.update({

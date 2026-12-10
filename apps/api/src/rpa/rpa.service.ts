@@ -281,7 +281,8 @@ export class RpaService {
     await this.assertLease(worker.id, platformAccountId);
     const accepted = await acceptIngressBatch(this.prisma, { platformAccountId, traceId, items });
     for (const item of accepted) {
-      if (item.outcome !== "accepted" || !item.conversationId) continue;
+      // 只对顾客新入站跑建议。回读已发送的右侧气泡若误入库，不能再触发自动回复。
+      if (item.outcome !== "accepted" || !item.conversationId || item.direction !== "in") continue;
       void this.messages.suggestAfterIngress(item.conversationId).catch((error) => {
         this.log.warn(`入站后建议失败 conversation=${item.conversationId}: ${error instanceof Error ? error.message : "unknown"}`);
       });

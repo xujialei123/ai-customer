@@ -345,6 +345,40 @@ export async function createAiAutoReply(
   if (existing) {
     return { id: existing.id, delivery_status: existing.deliveryStatus, created: false };
   }
+  const trigger = await db.message.findUnique({
+    where: { id: input.triggerMessageId },
+    select: { id: true, seq: true, contentNormalized: true, conversationId: true },
+  });
+  if (!trigger || trigger.conversationId !== input.conversationId) return null;
+  // 边端回读把同一句顾客话再次入库时：更早同文入站若已有 AI 回复，不再对「新 id」双发。
+  const normalized = (trigger.contentNormalized || "").trim();
+  if (normalized) {
+    const priorSameInbound = await db.message.findFirst({
+      where: {
+        conversationId: input.conversationId,
+        direction: "in",
+        contentNormalized: normalized,
+        seq: { lt: trigger.seq },
+        id: { not: trigger.id },
+      },
+      orderBy: { seq: "desc" },
+      select: { id: true },
+    });
+    if (priorSameInbound) {
+      const priorReply = await db.message.findFirst({
+        where: {
+          conversationId: input.conversationId,
+          replyToMessageId: priorSameInbound.id,
+          senderType: { in: ["ai", "system_template"] },
+          deliveryStatus: { notIn: ["cancelled", "superseded", "expired"] },
+        },
+        orderBy: { seq: "desc" },
+      });
+      if (priorReply) {
+        return { id: priorReply.id, delivery_status: priorReply.deliveryStatus, created: false };
+      }
+    }
+  }
   const current = await db.conversation.findFirst({
     where: { id: input.conversationId, brandId: input.brandId },
     include: { account: { include: { platform: true } }, identity: true },

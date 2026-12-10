@@ -52,9 +52,10 @@ export type MeituanOpenSkip =
   | { open: null; reason: string; pending: string[] };
 
 /**
- * 当前屏要不要点开下一位：有待回复且不是当前会话就切过去。
- * 同名也点：点开会优先点带「待回复」的那一行（见 openMeituanSession）。
- * 冷却只挡连点过快，有其他待回复时应尽快切。
+ * 当前屏要不要点开下一位。
+ * 当前会话仍有待回复时先不切（消息已入库也等处理完），避免两人来回抢。
+ * 当前清空后，再点下一位；冷却只挡连点过快。
+ * 同名也点：优先点带「待回复」的那一行（见 openMeituanSession）。
  */
 export function nextMeituanOpen(input: {
   rows: { name: string; unread: number; pendingReply: boolean }[];
@@ -64,6 +65,8 @@ export function nextMeituanOpen(input: {
   now: number;
   lastOpenAt: number;
   cooldownMs: number;
+  /** 当前会话入站已进过云端（含本轮新采或历史重复）；与待回复一起决定先不切。 */
+  currentIngested?: boolean;
 }): string | null {
   return decideMeituanOpen(input).open;
 }
@@ -77,10 +80,23 @@ export function decideMeituanOpen(input: {
   now: number;
   lastOpenAt: number;
   cooldownMs: number;
+  currentIngested?: boolean;
 }): MeituanOpenSkip {
   const pending = input.rows
     .filter((row) => row.name.trim() && (row.unread > 0 || row.pendingReply))
     .map((row) => row.name.trim());
+  const openCustomer = input.openCustomer.trim();
+  const currentStillPending = Boolean(
+    openCustomer && pending.some((name) => name === openCustomer),
+  );
+  // 当前还有待回复且已经入库：先等本会话处理完，再切下一位，避免 A/B 来回切。
+  if (currentStillPending && input.currentIngested) {
+    return {
+      open: null,
+      reason: `当前 ${openCustomer} 待回复已入库，先处理完再切`,
+      pending,
+    };
+  }
   let blockedWhitelist = false;
   let blockedCurrent = false;
   let nextName: string | null = null;
@@ -88,7 +104,7 @@ export function decideMeituanOpen(input: {
     const name = row.name.trim();
     if (!name) continue;
     if (row.unread <= 0 && !row.pendingReply) continue;
-    if (name === input.openCustomer) {
+    if (name === openCustomer) {
       blockedCurrent = true;
       continue;
     }
@@ -108,20 +124,20 @@ export function decideMeituanOpen(input: {
     };
   }
   if (nextName) return { open: nextName, pending };
-  if (blockedCurrent && pending.every((name) => name === input.openCustomer)) {
-    return { open: null, reason: `当前已在 ${input.openCustomer || "该会话"}，无需再点`, pending };
+  if (blockedCurrent && pending.every((name) => name === openCustomer)) {
+    return { open: null, reason: `当前已在 ${openCustomer || "该会话"}，无需再点`, pending };
   }
   // 当前已是白名单会话时，不要用「不在白名单」吓人——多半是旁边还有名单外待回复。
-  if (blockedCurrent && input.openCustomer) {
-    const extras = pending.filter((name) => name !== input.openCustomer);
+  if (blockedCurrent && openCustomer) {
+    const extras = pending.filter((name) => name !== openCustomer);
     if (extras.length > 0 && blockedWhitelist) {
       return {
         open: null,
-        reason: `当前已在 ${input.openCustomer}；其余待回复不在白名单或不点`,
+        reason: `当前已在 ${openCustomer}；其余待回复不在白名单或不点`,
         pending,
       };
     }
-    return { open: null, reason: `当前已在 ${input.openCustomer}，无需再点`, pending };
+    return { open: null, reason: `当前已在 ${openCustomer}，无需再点`, pending };
   }
   if (blockedWhitelist) {
     return { open: null, reason: "待回复不在白名单", pending };

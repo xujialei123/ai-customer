@@ -91,8 +91,10 @@ const profileDir = chromeProfileDir();
 let lastDouyinEntryAt = 0;
 let lastMeituanOpenAt = 0;
 let lastDouyinOpenAt = 0;
-/** 刚发送成功的昵称：经营宝角标常滞后，短时间内不把该会话再当成「未处理」占平台。 */
-const recentlySentUntil = new Map<string, number>();
+/** 上次确认打开的美团顾客；气泡昵称经常读空，没有它会把同一人再点一遍。 */
+let lastMeituanCustomer = "";
+/** 本轮入站已入库、还在等 AI/发送的顾客；有待回复时先不切，发完或角标消掉再切。 */
+let holdCustomerAfterIngest = "";
 const lastRecordedOpenAt = new Map<string, number>();
 let tokenWarned = false;
 let meituanAccountWarned = false;
@@ -113,8 +115,8 @@ let cloud: CloudView = {
 let recordingBusy = false;
 let lastProbePackId = "";
 const seenMessageIds = new Set<string>();
-/** 有其他待回复时切到下一位的最短间隔；默认 8 秒，够读气泡入库，不再卡 1 分钟。 */
-const meituanOpenCooldownMs = positiveInt(process.env.EDGE_MEITUAN_OPEN_MS, 8_000);
+/** 有其他待回复时切到下一位的最短间隔；默认 4 秒（够点开读气泡，避免两人来回空等）。 */
+const meituanOpenCooldownMs = positiveInt(process.env.EDGE_MEITUAN_OPEN_MS, 4_000);
 const recordedOpenCooldownMs = positiveInt(process.env.EDGE_RECORDED_OPEN_MS, 60_000);
 
 const session = new ChromeSession();
@@ -264,6 +266,7 @@ async function inspectOnce(now: number): Promise<Round> {
   const meituanPage = pickOpenPage(pages, "meituan");
   let meituanRows: { name: string; unread: number; pendingReply: boolean }[] = [];
   let meituanListReady = false;
+  let meituanActiveName = "";
 
   if (meituanEnabled && meituan === "ready" && meituanPage) {
     const read = await readMeituanList(meituanPage.page);
@@ -272,17 +275,17 @@ async function inspectOnce(now: number): Promise<Round> {
     meituan = pageStateAfterRead(meituan, read, meituanMisses);
     meituanListReady = read.structure === "list";
     meituanRows = read.rows;
+    meituanActiveName = (read.activeName || "").trim();
   } else if (!meituanEnabled) {
     meituanMisses = 0;
   }
 
   const audienceScope = { audience: cloud.audience, names: cloud.names };
-  const meituanRowsForBusy = softenRecentlySent(meituanRows, now);
   const meituanBusy =
     meituanEnabled
     && meituan === "ready"
     && meituanListReady
-    && listNeedsAttentionScoped(meituanRowsForBusy, audienceScope);
+    && listNeedsAttentionScoped(meituanRows, audienceScope);
 
   // 先读抖音列表再排班：有未读时冷却必须让路，否则会一直停在「冷却中」切不过去。
   let douyinRows: { name: string; unread: number; pendingReply: boolean }[] = [];
@@ -331,7 +334,7 @@ async function inspectOnce(now: number): Promise<Round> {
 
   let meituanUploads: IngressDraft[] = [];
   if (meituanEnabled && meituanListReady && meituanPage) {
-    const read = await collectMeituan(meituanPage.page, meituanRowsForBusy, now);
+    const read = await collectMeituan(meituanPage.page, meituanRows, now, meituanActiveName);
     meituanUploads = read.uploads;
     if (read.opened) log.info(`打开美团会话 ${read.opened}，只读气泡，不发送`);
   }
@@ -499,17 +502,41 @@ async function show(platform: "meituan" | "douyin", opened: OpenPage): Promise<v
 }
 
 /**
- * 读当前打开的美团会话。另有待回复时尽快切到下一位（默认约 8 秒间隔），点的是会话行；发送走出站任务。
+ * 读当前打开的美团会话。点的是会话行；发送走出站任务。
+ * 当前会话仍有待回复且消息已入库时先不切，避免两人来回抢；角标消掉后再切下一位。
  * 云端还没告诉范围时不点，避免把名单外的顾客点开。
  */
 async function collectMeituan(
   page: OpenPage["page"],
   rows: { name: string; unread: number; pendingReply: boolean }[],
   now: number,
+  listActiveName = "",
 ): Promise<{ uploads: IngressDraft[]; opened: string }> {
-  const bubbles = await readMeituanThread(page);
-  const items = meituanIngressItems({ bubbles, now: new Date(now) });
-  const openCustomer = items[0]?.nickname ?? "";
+  const guessedOpen = listActiveName.trim() || lastMeituanCustomer;
+  const currentRowPending = rows.some((row) => {
+    const name = row.name.trim();
+    return Boolean(name && name === guessedOpen && (row.unread > 0 || row.pendingReply));
+  });
+  const otherPending =
+    !currentRowPending
+    && rows.some((row) => {
+      const name = row.name.trim();
+      if (!name || name === guessedOpen) return false;
+      if (row.unread <= 0 && !row.pendingReply) return false;
+      if (cloud.audience === "whitelist" && !replyNameListed(cloud.names, name)) return false;
+      return true;
+    });
+  // 确定会切走时才不翻历史；当前还要接着处理时照常上滚读气泡。
+  const bubbles = await readMeituanThread(page, { scrollHistory: !otherPending });
+  const items = meituanIngressItems({
+    bubbles,
+    now: new Date(now),
+    fallbackNickname: guessedOpen,
+  });
+  const openCustomer =
+    (items[0]?.nickname || "").trim()
+    || guessedOpen;
+  if (openCustomer) lastMeituanCustomer = openCustomer;
   const allowed = cloud.meituanAccountId
     ? items.filter((item) => cloud.audience === "all" || replyNameListed(cloud.names, item.nickname))
     : [];
@@ -521,6 +548,13 @@ async function collectMeituan(
     }
     return { uploads, opened: "" };
   }
+  // 仅本轮新入站或「已入库还在等回复」时按住；老历史不能把漏采的新表情卡死。
+  const currentIngested =
+    Boolean(openCustomer)
+    && (
+      uploads.some((item) => item.direction === "in")
+      || holdCustomerAfterIngest === openCustomer
+    );
   const decision = decideMeituanOpen({
     rows,
     openCustomer,
@@ -529,6 +563,7 @@ async function collectMeituan(
     now,
     lastOpenAt: lastMeituanOpenAt,
     cooldownMs: meituanOpenCooldownMs,
+    currentIngested,
   });
   if (!decision.open) {
     if (decision.pending.length > 0) {
@@ -550,8 +585,9 @@ async function collectMeituan(
     return { uploads, opened: "" };
   }
   lastMeituanOpenAt = now;
-  // 点开后等气泡挂上再读；经营宝常见点击后 1～3 秒才出现 data-msg-id。
-  await page.waitForSelector("[data-msg-id]", { timeout: 4_000 }).catch(() => null);
+  lastMeituanCustomer = openedName;
+  // 点开后等气泡挂上再读；文本 data-msg-id，图片表情常见 data-message-id。
+  await page.waitForSelector("[data-msg-id], [data-message-id]", { timeout: 4_000 }).catch(() => null);
   await sleep(400);
   const afterBubbles = await readMeituanThread(page);
   const afterItems = meituanIngressItems({
@@ -712,22 +748,6 @@ function noteUnknownHosts(hosts: string[]): void {
   }
 }
 
-/** 发送成功后短时忽略该昵称的待回复角标，避免角标未消一直占着美团。 */
-function softenRecentlySent(
-  rows: { name: string; unread: number; pendingReply: boolean }[],
-  now: number,
-): { name: string; unread: number; pendingReply: boolean }[] {
-  for (const [name, until] of recentlySentUntil) {
-    if (until <= now) recentlySentUntil.delete(name);
-  }
-  if (recentlySentUntil.size === 0) return rows;
-  return rows.map((row) => {
-    const until = recentlySentUntil.get(row.name.trim());
-    if (!until || until <= now) return row;
-    return { ...row, unread: 0, pendingReply: false };
-  });
-}
-
 /** 把列表规模写进巡检原因，方便在日志里看出有没有读到会话。 */
 function counts(label: string, rows: { unread: number; pendingReply: boolean }[]): string {
   const unread = rows.filter((row) => row.unread > 0).length;
@@ -794,7 +814,9 @@ async function report(round: Round): Promise<void> {
       unknownTabHosts: round.unknownTabHosts,
     });
     if (!view) {
-      log.error("心跳没有被接受");
+      log.error(
+        `心跳没有被接受（云端 ${apiBase || "未配置"}）。请确认地址/令牌：Windows 安装包可运行「AIC Edge 重新配置」，或检查本机 .env 里的 EDGE_API_BASE / EDGE_WORKER_TOKEN。`,
+      );
       return;
     }
     const packAccountIds = view.recordedPacks.map((pack) => pack.account_id).filter(Boolean);
@@ -870,7 +892,13 @@ async function report(round: Round): Promise<void> {
         log.error(`${label}消息没有入库：${posted.error}`);
         continue;
       }
-      for (const item of batch.items) seenMessageIds.add(item.platformMessageId);
+      for (const item of batch.items) {
+        seenMessageIds.add(item.platformMessageId);
+        const nick = item.nickname.trim();
+        if (nick && item.direction === "in" && posted.accepted > 0) {
+          holdCustomerAfterIngest = nick;
+        }
+      }
       if (posted.accepted > 0 || posted.skipped > 0 || posted.duplicate > 0) {
         log.info(`${label}入库 新 ${posted.accepted}，重复 ${posted.duplicate}，名单外 ${posted.skipped}`);
       }
@@ -937,7 +965,8 @@ async function processOutboundSends(): Promise<void> {
       });
       log.info(`美团发送 ${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
       if (sent.result === "sent" || sent.bubbleSeen) {
-        recentlySentUntil.set(nickname, Date.now() + 90_000);
+        lastMeituanCustomer = nickname;
+        if (holdCustomerAfterIngest === nickname) holdCustomerAfterIngest = "";
       }
       continue;
     }

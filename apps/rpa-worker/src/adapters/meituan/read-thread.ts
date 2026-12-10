@@ -9,12 +9,18 @@
 import type { Page } from "playwright";
 import type { VisibleBubble } from "./transcript";
 
-export async function readMeituanThread(page: Page): Promise<VisibleBubble[]> {
+export async function readMeituanThread(
+  page: Page,
+  options?: { scrollHistory?: boolean },
+): Promise<VisibleBubble[]> {
+  const scrollHistory = options?.scrollHistory !== false;
   let last: VisibleBubble[] = [];
   // 点开后气泡常晚几百毫秒才挂上 data-msg-id；空读时短重试。
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+  // 另有待回复要切人时可不翻历史，少耗约 2 秒。
+  const attempts = scrollHistory ? 6 : 3;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (attempt > 0) await page.waitForTimeout(400);
-    else await scrollThreadUp(page).catch(() => undefined);
+    else if (scrollHistory) await scrollThreadUp(page).catch(() => undefined);
     try {
       last = await page.evaluate(readOpenThread);
     } catch {
@@ -22,7 +28,9 @@ export async function readMeituanThread(page: Page): Promise<VisibleBubble[]> {
     }
     if (last.length > 0) return last;
     if (attempt === 0) {
-      await page.waitForSelector("[data-msg-id]", { timeout: 2_500 }).catch(() => null);
+      await page
+        .waitForSelector("[data-msg-id], [data-message-id]", { timeout: scrollHistory ? 2_500 : 1_200 })
+        .catch(() => null);
     }
   }
   return last;
@@ -59,11 +67,17 @@ async function scrollThreadUp(page: Page): Promise<void> {
 
 /** 必须自包含：不能调用本文件其它函数。 */
 function readOpenThread(): VisibleBubble[] {
-  const nodes = Array.from(document.querySelectorAll("[data-msg-id]"));
+  // 经营宝文本气泡常用 data-msg-id；图片表情常见 data-message-id。
+  const nodes = Array.from(document.querySelectorAll("[data-msg-id], [data-message-id]"));
   const bubbles: VisibleBubble[] = [];
+  const seenIds = new Set<string>();
   for (const element of nodes) {
-    const messageId = element.getAttribute("data-msg-id") || "";
-    if (!messageId || messageId.startsWith("sep_")) continue;
+    const messageId =
+      element.getAttribute("data-msg-id")
+      || element.getAttribute("data-message-id")
+      || "";
+    if (!messageId || messageId.startsWith("sep_") || seenIds.has(messageId)) continue;
+    seenIds.add(messageId);
     const wrapper = element.classList.contains("message-wrapper")
       ? element
       : element.querySelector(".message-wrapper");
@@ -92,15 +106,64 @@ function readOpenThread(): VisibleBubble[] {
       }
     }
     const timeText = (wrapper.querySelector(".message-formattime")?.textContent || "").trim();
-    const text = (element.querySelector("[data-card-content='true']")?.textContent || "").trim();
-    const avatarUrl = (wrapper.querySelector("img") as HTMLImageElement | null)?.src || "";
-    const imageSrcs = Array.from(element.querySelectorAll("img"))
-      .map((img) => (img as HTMLImageElement).currentSrc || (img as HTMLImageElement).src || "")
+    const card = element.querySelector("[data-card-content='true']") as HTMLElement | null;
+    let text = (card?.textContent || "").trim();
+    const avatarUrl = (wrapper.querySelector(".sender-avatar img") as HTMLImageElement | null)?.src
+      || (wrapper.querySelector("img") as HTMLImageElement | null)?.src
+      || "";
+    const contentImgs = Array.from(
+      (card || element).querySelectorAll("img"),
+    ) as HTMLImageElement[];
+    const imageSrcs = contentImgs
+      .map((img) => img.currentSrc || img.src || "")
       .filter(Boolean);
-    const mediaUrl =
-      imageSrcs.find(
-        (src) => src !== avatarUrl && !/\/avatar\//i.test(src) && /^https?:\/\//i.test(src),
-      ) ?? "";
+    // 图片表情：.im-card_emotion-message-content 用 background-image，不是 <img>。
+    const emotion = (card || element).querySelector(
+      ".im-card_emotion-message-content, [class*='emotion-message-content'], [class*='Emotion-message-content']",
+    ) as HTMLElement | null;
+    let mediaUrl = "";
+    if (emotion) {
+      const title = (emotion.getAttribute("title") || emotion.getAttribute("aria-label") || "").trim();
+      if (!text && title) text = title === "图片表情" ? "【表情】" : title;
+      const bg = emotion.style?.backgroundImage || window.getComputedStyle(emotion).backgroundImage || "";
+      const matched = bg.match(/url\(["']?(https?:\/\/[^"')]+)["']?\)/i);
+      if (matched?.[1]) mediaUrl = matched[1];
+      if (!text) text = "【表情】";
+    }
+    if (!text) {
+      for (const img of contentImgs) {
+        const label = (img.getAttribute("alt") || img.getAttribute("title") || img.getAttribute("aria-label") || "").trim();
+        if (label && label !== nickname && label !== "头像" && !/^https?:\/\//i.test(label)) {
+          text = label;
+          break;
+        }
+      }
+    }
+    if (!mediaUrl) {
+      mediaUrl =
+        imageSrcs.find(
+          (src) => src !== avatarUrl && !/\/avatar\//i.test(src) && !/cus_header/i.test(src) && /^https?:\/\//i.test(src) && !src.startsWith("data:"),
+        ) ?? "";
+    }
+    if (!mediaUrl) {
+      for (const img of contentImgs) {
+        const lazy =
+          img.getAttribute("data-src")
+          || img.getAttribute("data-original")
+          || img.getAttribute("data-url")
+          || "";
+        if (lazy && lazy !== avatarUrl && /^https?:\/\//i.test(lazy) && !/\/avatar\//i.test(lazy)) {
+          mediaUrl = lazy;
+          break;
+        }
+      }
+    }
+    if (!text && !mediaUrl) {
+      const blob = `${element.className || ""} ${card?.className || ""} ${(card || element).innerHTML || ""}`;
+      if (/sticker|emoji|emotion|gif|表情|贴纸/i.test(blob)) {
+        text = "【表情】";
+      }
+    }
     bubbles.push({ messageId, side, nickname, timeText, text, avatarUrl, mediaUrl });
   }
   return bubbles;
