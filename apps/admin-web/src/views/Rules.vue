@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2>规则</h2>
-        <p class="desc">只有已发布规则参与判断。草稿不算。发布前会校验样例回归。动作不能写任意代码。</p>
+        <p class="desc">管理客服规则。发布前校验样例，仅已发布版本生效。</p>
       </div>
       <div class="actions">
         <el-button @click="save" :disabled="!canWrite">保存草稿</el-button>
@@ -11,8 +11,11 @@
       </div>
     </div>
     <section class="page-card">
-      <p class="muted">已发布版本：{{ publishedLabel }}</p>
-      <el-input v-model="draftText" type="textarea" :rows="22" :disabled="!canWrite" />
+      <div class="panel-toolbar">
+        <strong>规则 JSON</strong>
+        <el-tag effect="plain" type="info">已发布版本 {{ publishedLabel }}</el-tag>
+      </div>
+      <el-input v-model="draftText" class="rule-editor" aria-label="规则 JSON" type="textarea" :rows="22" :disabled="!canWrite" />
     </section>
   </div>
 </template>
@@ -65,6 +68,7 @@ onMounted(() => load());
 </script>
 
 <style scoped>
+.rule-editor :deep(textarea) { font-family: Consolas, monospace; line-height: 1.65; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .muted { margin: 0 0 12px; }
 </style>

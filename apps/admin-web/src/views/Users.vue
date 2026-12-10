@@ -2,7 +2,7 @@
   <div>
     <div class="page-head">
       <div>
-        <h2>用户</h2>
+        <h2>用户管理</h2>
         <p class="desc">品牌内后台账号。门店没有单独登录入口。</p>
       </div>
     </div>

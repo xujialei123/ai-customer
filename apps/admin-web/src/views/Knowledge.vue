@@ -25,9 +25,19 @@
     <section class="page-card page-section">
       <div class="section-head">
         <h3>文档</h3>
-        <span class="muted">{{ rows.length }} 篇</span>
+        <span class="muted">{{ visibleDocuments.length }} / {{ rows.length }} 篇</span>
       </div>
-      <el-table :data="rows" empty-text="没有记录" max-height="360">
+      <div class="panel-toolbar">
+        <el-input v-model="documentQuery" aria-label="搜索文档标题" placeholder="搜索文档标题" clearable />
+        <el-select v-model="documentCategory" aria-label="文档分类" placeholder="全部分类" clearable>
+          <el-option v-for="category in filterCategories" :key="category" :label="category" :value="category" />
+        </el-select>
+        <el-select v-model="documentStatus" aria-label="发布状态" placeholder="全部状态" clearable>
+          <el-option label="草稿" value="draft" />
+          <el-option label="已发布" value="published" />
+        </el-select>
+      </div>
+      <el-table :data="visibleDocuments" empty-text="没有匹配的文档" max-height="520">
         <el-table-column prop="title" label="标题" min-width="180" />
         <el-table-column prop="category" label="类别" width="140" />
         <el-table-column label="状态" width="120">
@@ -182,6 +192,18 @@ const session = useSession();
 const canWrite = computed(() => session.permissions.includes("knowledge.write"));
 const canPublish = computed(() => session.permissions.includes("knowledge.publish"));
 const rows = ref<KnowledgeRow[]>([]);
+const documentQuery = ref("");
+const documentCategory = ref("");
+const documentStatus = ref("");
+const filterCategories = computed(() => [...new Set(rows.value.map((row) => row.category))]);
+const visibleDocuments = computed(() => {
+  const query = documentQuery.value.trim().toLowerCase();
+  return rows.value.filter((row) =>
+    row.title.toLowerCase().includes(query) &&
+    (!documentCategory.value || row.category === documentCategory.value) &&
+    (!documentStatus.value || row.version_status === documentStatus.value),
+  );
+});
 const hits = ref<{ body: string; score: number }[]>([]);
 const query = ref("");
 const uploader = ref(false);

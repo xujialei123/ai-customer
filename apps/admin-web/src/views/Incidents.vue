@@ -2,7 +2,7 @@
   <div>
     <div class="page-head">
       <div>
-        <h2>异常</h2>
+        <h2>异常记录</h2>
         <p class="desc">边端超过 3 分钟没有心跳会开高优先级单。心跳恢复后单还在，要写原因才能关。</p>
       </div>
     </div>

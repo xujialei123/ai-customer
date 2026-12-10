@@ -15,8 +15,9 @@
         <el-radio-button value="ai">AI 接待</el-radio-button>
         <el-radio-button value="open">进行中</el-radio-button>
       </el-radio-group>
-      <p v-if="queue.length === 0" class="empty">当前没有这类会话</p>
-      <button v-for="item in queue" :key="item.id" class="item" :class="{ active: item.id === selectedId }" @click="openConversation(item.id)">
+      <el-input v-model="queueSearch" aria-label="搜索当前会话队列" placeholder="搜索当前队列" clearable />
+      <p v-if="visibleQueue.length === 0" class="empty">{{ queueSearch.trim() ? "没有匹配的会话" : "当前没有这类会话" }}</p>
+      <button v-for="item in visibleQueue" :key="item.id" class="item" :class="{ active: item.id === selectedId }" @click="openConversation(item.id)">
         <strong>{{ item.customer_name }}</strong>
         <span>{{ platformName(item.platform_code) }} · {{ modeName(item.service_mode) }}</span>
         <span v-if="item.identity_status !== 'confirmed'">身份未确认</span>
@@ -33,6 +34,9 @@
       </div>
       <p v-if="!selectedId" class="empty desktop-only">选择左侧会话</p>
       <template v-else>
+        <div v-if="compactDetails && detail" class="compact-details-bar">
+          <el-button size="small" @click="detailsOpen = true">客户资料与操作</el-button>
+        </div>
         <div ref="messagesEl" class="messages">
           <p v-if="messages.length === 0" class="empty">没有记录</p>
           <div v-for="item in messages" :key="item.id" class="bubble" :class="item.direction">
@@ -100,7 +104,11 @@
         </div>
       </template>
     </section>
-    <aside class="side desktop-only">
+    <component
+      :is="compactDetails ? ElDrawer : 'aside'"
+      v-bind="compactDetails ? { modelValue: detailsOpen, title: '客户资料与操作', size: 'min(420px, 96vw)' } : { class: 'side' }"
+      @update:model-value="detailsOpen = $event"
+    >
       <template v-if="detail">
         <h3>{{ detail.customer_name }}</h3>
         <p>{{ platformName(detail.platform_code) }} · {{ modeName(detail.service_mode) }}</p>
@@ -128,7 +136,7 @@
         </template>
       </template>
       <p v-else class="empty">还没有客户</p>
-    </aside>
+    </component>
   </div>
 </template>
 
@@ -136,7 +144,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { connectWorkspaceSocket } from "../realtime";
-import { ElMessage } from "element-plus";
+import { ElDrawer, ElMessage } from "element-plus";
 import { api } from "../api";
 import {
   deliveryLabel,
@@ -177,7 +185,26 @@ const session = useSession();
 const scope = ref("pending");
 const presence = ref<"online" | "busy" | "offline">("offline");
 const queue = ref<QueueItem[]>([]);
+const queueSearch = ref("");
+const visibleQueue = computed(() => {
+  const query = queueSearch.value.trim().toLowerCase();
+  return query ? queue.value.filter((item) =>
+    [item.customer_name, item.summary_text, platformName(item.platform_code)]
+      .some((value) => value?.toLowerCase().includes(query)),
+  ) : queue.value;
+});
 const selectedId = ref("");
+const detailsBreakpoint = window.matchMedia("(max-width: 1279px)");
+const compactDetails = ref(detailsBreakpoint.matches);
+const detailsOpen = ref(false);
+
+function syncDetailsLayout(event: MediaQueryListEvent): void {
+  compactDetails.value = event.matches;
+  detailsOpen.value = false;
+}
+
+onMounted(() => detailsBreakpoint.addEventListener("change", syncDetailsLayout));
+onUnmounted(() => detailsBreakpoint.removeEventListener("change", syncDetailsLayout));
 /** 小屏：队列 / 会话 二选一全屏，避免三栏挤在一起看不全。 */
 const mobilePane = ref<"queue" | "thread">("queue");
 const detail = ref<Detail | null>(null);
@@ -483,7 +510,7 @@ onUnmounted(() => realtime.close());
 <style scoped>
 .workspace {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr) 300px;
+  grid-template-columns: clamp(220px, 21vw, 280px) minmax(0, 1fr) clamp(230px, 22vw, 290px);
   gap: 0;
   height: 100%;
   min-height: 0;
@@ -667,6 +694,12 @@ onUnmounted(() => realtime.close());
 .transfer-select {
   min-width: 140px;
   flex: 1;
+}
+
+.compact-details-bar { display: flex; justify-content: flex-end; padding-bottom: 8px; }
+
+@media (min-width: 901px) and (max-width: 1279px) {
+  .workspace { grid-template-columns: 220px minmax(0, 1fr); }
 }
 
 @media (max-width: 900px) {

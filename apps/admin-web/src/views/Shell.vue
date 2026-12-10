@@ -1,12 +1,12 @@
 <template>
-  <div class="shell" :class="{ 'menu-open': menuOpen }">
+  <div class="shell" :class="{ 'menu-open': menuOpen, 'nav-collapsed': collapsed }">
     <div v-if="menuOpen" class="nav-mask" @click="menuOpen = false" />
     <aside class="sidebar" :class="{ open: menuOpen }">
       <div class="brand">
-        <span class="brand-mark">AIC</span>
+        <img class="brand-mark" :src="brandLogo" alt="AI Customer" />
         <div>
-          <strong>品牌客服</strong>
-          <small>管理后台</small>
+          <strong>AI Customer</strong>
+          <small>客服管理平台</small>
         </div>
       </div>
       <nav class="menu scroll-y" @click="onNavClick">
@@ -17,12 +17,17 @@
             :key="item.path"
             :to="item.path"
             class="menu-item"
+            :title="item.label"
             :class="{ active: isActive(item.path) }"
           >
-            {{ item.label }}
+            <span class="menu-symbol" aria-hidden="true">◇</span><span class="menu-label">{{ item.label }}</span>
           </router-link>
         </section>
       </nav>
+      <div class="sidebar-account" :title="session.me?.name">
+        <el-avatar :size="30">{{ session.me?.name?.slice(0, 1) }}</el-avatar>
+        <span class="menu-label">{{ session.me?.name }}</span>
+      </div>
     </aside>
     <div class="frame">
       <header class="topbar">
@@ -32,10 +37,13 @@
             <span />
             <span />
           </button>
-          <div class="crumb">{{ currentLabel }}</div>
+          <el-button class="collapse-toggle" text :aria-expanded="!collapsed" @click="collapsed = !collapsed">{{ collapsed ? "展开导航" : "折叠导航" }}</el-button>
+          <div class="crumb">{{ currentGroup?.title }} <span aria-hidden="true">/</span> {{ currentLabel }}</div>
         </div>
         <div class="topbar-right">
-          <span class="user">{{ session.me?.name }}</span>
+          <el-button @click="searchOpen = true">搜索页面</el-button>
+          <router-link v-if="session.permissions.includes('incident.read')" to="/notifications">通知</router-link>
+          <router-link v-if="session.permissions.includes('monitor.read')" to="/monitor">运行监控</router-link>
           <el-button text @click="logout">退出</el-button>
         </div>
       </header>
@@ -45,6 +53,13 @@
         </div>
       </main>
     </div>
+    <el-dialog v-model="searchOpen" title="搜索页面" width="min(480px, 94vw)" @opened="searchInput?.focus()" @closed="query = ''">
+      <el-input ref="searchInput" v-model="query" aria-label="搜索页面名称" placeholder="输入页面名称" />
+      <nav class="search-results" aria-label="搜索结果">
+        <router-link v-for="item in searchResults" :key="item.path" :to="item.path" @click="searchOpen = false">{{ item.label }}</router-link>
+        <span v-if="!searchResults.length" class="muted">没有匹配的页面</span>
+      </nav>
+    </el-dialog>
   </div>
 </template>
 
@@ -68,7 +83,12 @@ interface MenuGroup {
 const route = useRoute();
 const router = useRouter();
 const session = useSession();
+const brandLogo = `${import.meta.env.BASE_URL}ai-customer.svg`;
 const menuOpen = ref(false);
+const collapsed = ref(false);
+const searchOpen = ref(false);
+const query = ref("");
+const searchInput = ref<{ focus: () => void } | null>(null);
 
 const groups: MenuGroup[] = [
   {
@@ -135,6 +155,8 @@ const visibleGroups = computed(() =>
 );
 
 const flatMenus = computed(() => visibleGroups.value.flatMap((group) => group.items));
+const currentGroup = computed(() => visibleGroups.value.find((group) => group.items.some((item) => isActive(item.path))));
+const searchResults = computed(() => flatMenus.value.filter((item) => item.label.toLowerCase().includes(query.value.trim().toLowerCase())));
 const currentLabel = computed(() => flatMenus.value.find((item) => isActive(item.path))?.label ?? "管理后台");
 const isWorkspace = computed(() => route.path.startsWith("/workspace"));
 
@@ -163,6 +185,21 @@ function logout(): void {
 </script>
 
 <style scoped>
+.sidebar-account { display: flex; align-items: center; gap: 10px; padding: 12px; border-top: 1px solid var(--border); color: var(--text-primary); }
+.menu-symbol { margin-right: 8px; color: var(--accent); }
+.search-results { display: grid; max-height: 45vh; overflow: auto; margin-top: 12px; }
+.search-results a { padding: 9px 12px; border-radius: var(--radius-sm); }
+.search-results a:hover, .search-results a:focus-visible { background: var(--accent-soft); }
+@media (min-width: 901px) {
+  .shell.nav-collapsed { grid-template-columns: 64px minmax(0, 1fr); }
+  .nav-collapsed .brand > div, .nav-collapsed .menu-title { display: none; }
+  .nav-collapsed .menu-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .nav-collapsed .menu-symbol { margin: 0; }
+}
+@media (max-width: 900px) { .collapse-toggle { display: none; } }
+</style>
+
+<style scoped>
 .shell {
   display: grid;
   grid-template-columns: var(--sidebar-width) 1fr;
@@ -178,9 +215,9 @@ function logout(): void {
   min-height: 0;
   height: 100%;
   overflow: hidden;
-  background: #111827;
-  color: #e5e7eb;
-  border-right: 1px solid #0b1220;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-right: 1px solid var(--border);
   z-index: 40;
 }
 
@@ -190,7 +227,7 @@ function logout(): void {
   align-items: center;
   height: var(--header-height);
   padding: 0 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--border);
 }
 
 .brand-mark {
@@ -208,12 +245,12 @@ function logout(): void {
 .brand strong {
   display: block;
   font-size: 14px;
-  color: #fff;
+  color: var(--text-primary);
 }
 
 .brand small {
   display: block;
-  color: #9ca3af;
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
@@ -251,21 +288,21 @@ function logout(): void {
   font-size: 11px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #9ca3af;
+  color: var(--text-secondary);
 }
 
 .menu-item {
   display: block;
   padding: 8px 10px;
   border-radius: 6px;
-  color: #d1d5db;
+  color: var(--text-primary);
   font-size: 13px;
   margin-bottom: 2px;
 }
 
 .menu-item:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
+  background: var(--bg-page);
+  color: var(--accent);
 }
 
 .menu-item.active {

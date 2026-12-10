@@ -2,9 +2,10 @@
   <div class="page">
     <div class="panel">
       <div class="brand">
-        <span class="mark">AIC</span>
+        <img class="mark" :src="brandLogo" alt="" />
         <div>
-          <h1>AI 客服工作台</h1>
+          <span class="brand-name">AI Customer</span>
+          <h1>登录客服工作台</h1>
         </div>
       </div>
       <el-form class="form" label-position="top" @submit.prevent="submit">
@@ -19,7 +20,7 @@
         </el-form-item>
         <el-button type="primary" size="large" native-type="submit" :loading="loading" class="submit">登录</el-button>
       </el-form>
-      <p class="health">接口状态：{{ healthText }}</p>
+      <p v-if="unreachable" class="health" role="status">暂时无法连接服务，请检查网络后重试。</p>
     </div>
   </div>
 </template>
@@ -32,11 +33,12 @@ import { api, saveSession } from "../api";
 
 const router = useRouter();
 const route = useRoute();
+const brandLogo = `${import.meta.env.BASE_URL}ai-customer.svg`;
 const tenantCode = ref("");
 const email = ref("");
 const password = ref("");
 const loading = ref(false);
-const healthText = ref("正在检查");
+const unreachable = ref(false);
 
 /** 只允许站内相对路径，避免开放重定向。 */
 function nextPath(): string {
@@ -47,10 +49,9 @@ function nextPath(): string {
 
 onMounted(async () => {
   try {
-    const health = await api<{ status: string; checks: Record<string, string> }>("/health");
-    healthText.value = `${health.status}（数据库 ${health.checks.database}，Redis ${health.checks.redis}）`;
+    await api("/health");
   } catch {
-    healthText.value = "连不上 API";
+    unreachable.value = true;
   }
 });
 
@@ -77,41 +78,32 @@ async function submit(): Promise<void> {
 
 <style scoped>
 .page {
-  min-height: 100vh;
+  height: 100dvh;
+  overflow: auto;
   display: grid;
   place-items: center;
   padding: 24px;
-  background:
-    radial-gradient(circle at top left, #e8eef8 0, transparent 40%),
-    linear-gradient(180deg, #f8fafc 0%, #eef2f7 100%);
+  background: var(--bg-page);
 }
 
 .panel {
   width: min(420px, 100%);
-  background: #fff;
+  background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 28px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  border-radius: var(--radius-md);
+  padding: clamp(20px, 5vw, 32px);
 }
 
 .brand {
   display: flex;
   gap: 12px;
-  align-items: flex-start;
+  align-items: center;
   margin-bottom: 24px;
 }
 
 .mark {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: var(--accent);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
+  width: 48px;
+  height: 48px;
   flex: 0 0 auto;
 }
 
@@ -120,8 +112,8 @@ h1 {
   font-size: 22px;
 }
 
-.brand p {
-  margin: 6px 0 0;
+.brand-name {
+  display: block;
   color: var(--text-secondary);
   font-size: 13px;
 }

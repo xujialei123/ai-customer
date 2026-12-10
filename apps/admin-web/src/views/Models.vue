@@ -3,10 +3,7 @@
     <div class="page-head">
       <div>
         <h2>模型配置</h2>
-        <p class="desc">
-          可在此维护供应商与默认模型；新建不会删除旧记录。环境变量里的 Agnes/嵌入会自动落成列表项，换默认请点「设默认」。
-          新建供应商可选国内常用预设（基地址可改）。密钥加密入库；无库内默认时回退环境变量。平台自动发送请到「自动回复」页配置。
-        </p>
+        <p class="desc">管理聊天与嵌入模型、测试连接并切换默认模型。</p>
       </div>
       <el-button @click="load">刷新</el-button>
     </div>
@@ -26,7 +23,9 @@
         </el-descriptions-item>
         <el-descriptions-item label="聊天地址">{{ status.chat.base_url || "—" }}</el-descriptions-item>
         <el-descriptions-item label="聊天密钥">{{ status.chat.api_key_masked || "未配置" }}</el-descriptions-item>
-        <el-descriptions-item label="聊天可用">{{ status.chat.configured ? "是" : "否" }}</el-descriptions-item>
+        <el-descriptions-item label="聊天配置">
+          <el-tag :type="status.chat.configured ? 'success' : 'info'" effect="plain">{{ status.chat.configured ? "已配置" : "待配置" }}</el-tag>
+        </el-descriptions-item>
         <el-descriptions-item label="嵌入模型">
           {{ status.embedding.model || "—" }}
           <el-tag size="small" class="src-tag">{{ sourceLabel(status.embedding.source) }}</el-tag>
@@ -34,8 +33,12 @@
         <el-descriptions-item label="嵌入地址">{{ status.embedding.base_url || "—" }}</el-descriptions-item>
         <el-descriptions-item label="嵌入维度">{{ status.embedding.dimensions }}</el-descriptions-item>
         <el-descriptions-item label="嵌入密钥">{{ status.embedding.api_key_masked || "未配置" }}</el-descriptions-item>
-        <el-descriptions-item label="嵌入可用">{{ status.embedding.configured ? "是" : "否" }}</el-descriptions-item>
-        <el-descriptions-item label="自动发送">{{ status.auto_send_enabled ? "已开闸" : "关闭" }}</el-descriptions-item>
+        <el-descriptions-item label="嵌入配置">
+          <el-tag :type="status.embedding.configured ? 'success' : 'info'" effect="plain">{{ status.embedding.configured ? "已配置" : "待配置" }}</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="自动发送">
+          <el-tag :type="status.auto_send_enabled ? 'warning' : 'info'" effect="plain">{{ status.auto_send_enabled ? "已开启" : "已关闭" }}</el-tag>
+        </el-descriptions-item>
       </el-descriptions>
       <p v-if="effectiveProbe" class="probe-line" :class="effectiveProbe.ok ? 'ok' : 'fail'">
         {{ effectiveProbe.ok ? "通过" : "失败" }} · {{ effectiveProbe.detail }} · {{ effectiveProbe.latency_ms }}ms

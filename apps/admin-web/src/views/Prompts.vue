@@ -2,8 +2,8 @@
   <div>
     <div class="page-head">
       <div>
-        <h2>Prompt</h2>
-        <p class="desc">同一用途只能有一个已发布版本。日报评论不能用于在线回复。自动发送仍关。</p>
+        <h2>提示词</h2>
+        <p class="desc">按用途管理提示词草稿和已发布版本。</p>
       </div>
       <div class="actions">
         <el-select v-model="purpose" style="width: 220px" @change="load">
@@ -23,10 +23,12 @@
       </el-table-column>
       <el-table-column prop="version_no" label="版本" width="80" />
       <el-table-column label="状态" width="100">
-        <template #default="{ row }">{{ publishStatusLabel(row.status) }}</template>
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.status === 'published' ? 'success' : 'info'" effect="plain">{{ publishStatusLabel(row.status) }}</el-tag>
+        </template>
       </el-table-column>
-      <el-table-column prop="body_preview" label="正文预览" />
-      <el-table-column label="" width="100">
+      <el-table-column prop="body_preview" label="正文预览" min-width="220" show-overflow-tooltip />
+      <el-table-column label="操作" width="100">
         <template #default="{ row }">
           <el-button v-if="canPublish && row.status === 'draft'" link @click="publish(row.id)">发布</el-button>
         </template>
@@ -34,7 +36,7 @@
     </el-table>
     </section>
 
-    <el-dialog v-model="editor" title="新建 Prompt 草稿" width="720px">
+    <el-dialog v-model="editor" title="新建提示词草稿" width="min(720px, 94vw)">
       <el-select v-model="draftPurpose" style="width: 100%; margin-bottom: 8px">
         <el-option label="生成 / generator" value="generator" />
         <el-option label="规划 / planner" value="planner" />

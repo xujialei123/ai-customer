@@ -4,8 +4,7 @@
       <div>
         <h2>自动回复</h2>
         <p class="desc">
-          白名单：仅名单内昵称进入 AI，名单外不入库。全部客户：范围内顾客按同一套 AI / 自动发送规则。
-          平台自动点发送看下方开关，与受众范围无关（默认关）。
+          设置接待范围，并选择由 AI 生成建议或自动发送。
         </p>
       </div>
     </div>
@@ -34,6 +33,7 @@
     </section>
 
     <section class="page-card">
+      <h3 class="section-title">接待范围</h3>
       <el-radio-group v-model="audience">
         <el-radio value="whitelist">仅白名单</el-radio>
         <el-radio value="all">全部客户</el-radio>
@@ -47,6 +47,7 @@
         :disabled="audience !== 'whitelist'"
       />
       <div class="auto-send">
+        <h3 class="section-title">平台发送</h3>
         <el-switch
           v-model="autoSendEnabled"
           :disabled="!canWrite"

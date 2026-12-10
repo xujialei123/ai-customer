@@ -2,7 +2,7 @@
   <div>
     <div class="page-head">
       <div>
-        <h2>审计</h2>
+        <h2>操作审计</h2>
         <p class="desc">关键操作记录。密钥类字段摘要里只写“已变更”。</p>
       </div>
       <el-button @click="load">刷新</el-button>

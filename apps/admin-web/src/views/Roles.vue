@@ -2,7 +2,7 @@
   <div>
     <div class="page-head">
       <div>
-        <h2>角色</h2>
+        <h2>角色权限</h2>
         <p class="desc">第一期只展示预置角色，不能在页面上新建门店客服角色。</p>
       </div>
     </div>

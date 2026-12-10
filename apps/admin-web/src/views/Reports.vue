@@ -3,20 +3,32 @@
     <div class="page-head">
       <div>
         <h2>日报</h2>
-        <p class="desc">数字由当天业务事件直接算出。没有满意度。评论文本不参与任何数字。</p>
+        <p class="desc">按上海日期查看平台接待、门店归属和客服工作量。</p>
       </div>
       <div class="actions">
         <el-date-picker v-model="day" type="date" value-format="YYYY-MM-DD" />
-        <el-button @click="exportCsv">导出 CSV</el-button>
-        <el-button @click="rebuild">重算</el-button>
+        <el-button v-if="session.permissions.includes('report.export')" :disabled="!day" @click="exportCsv">导出 CSV</el-button>
+        <el-button v-if="session.permissions.includes('report.rebuild')" :disabled="!day" @click="rebuild">重算</el-button>
       </div>
     </div>
+    <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
+    <el-skeleton v-if="loading" :rows="4" animated />
+    <template v-else-if="!loadError && day">
     <section class="page-card">
+      <div class="panel-toolbar">
+        <el-select v-model="dimension" aria-label="报表维度">
+          <el-option label="全部维度" value="all" />
+          <el-option label="平台" value="platform" />
+          <el-option label="门店" value="store" />
+          <el-option label="客服" value="agent" />
+          <el-option label="影子对照" value="shadow" />
+        </el-select>
+      </div>
       <p v-if="comment" class="comment">评论：{{ comment }}</p>
       <p v-else class="muted">这一天还没有日报评论。</p>
     </section>
 
-    <section class="page-card page-section">
+    <section v-if="dimension === 'all' || dimension === 'platform'" class="page-card page-section">
     <h3>平台</h3>
     <el-table :data="rows" empty-text="这一天没有业务事件">
       <el-table-column prop="platform" label="平台" width="120" />
@@ -33,7 +45,7 @@
     </el-table>
     </section>
 
-    <section class="page-card page-section">
+    <section v-if="dimension === 'all' || dimension === 'store'" class="page-card page-section">
     <h3>门店 <span class="sub">覆盖率 {{ coverageText }}</span></h3>
     <el-table :data="storeRows" empty-text="这一天没有可归属门店的事件">
       <el-table-column prop="store_name" label="门店" width="160" />
@@ -47,7 +59,7 @@
     </el-table>
     </section>
 
-    <section class="page-card page-section">
+    <section v-if="dimension === 'all' || dimension === 'agent'" class="page-card page-section">
     <h3>客服</h3>
     <el-table :data="agentRows" empty-text="这一天没有客服认领或成功人工回复">
       <el-table-column prop="agent_name" label="客服" width="160" />
@@ -62,10 +74,11 @@
     </el-table>
     </section>
 
-    <section class="page-card page-section">
+    <section v-if="dimension === 'all' || dimension === 'shadow'" class="page-card page-section">
     <h3>影子对照 <span class="sub">只统计会不会采用，不会因此打开自动发送</span></h3>
-    <p class="muted">已对照 {{ shadow.reviewed }} 条，待对照 {{ shadow.pending }} 条。采用率 {{ shadowRate }}。标记过会自动发的 {{ shadow.would_auto_send_marked }} 条，自动发送仍关闭。</p>
+    <p class="muted">已对照 {{ shadow.reviewed }} 条，待对照 {{ shadow.pending }} 条。采用率 {{ shadowRate }}。标记为会自动发送 {{ shadow.would_auto_send_marked }} 条。</p>
     </section>
+    </template>
   </div>
 </template>
 
@@ -136,6 +149,10 @@ const coverageText = computed(() => (coverage.value === null ? "—" : `${Math.r
 const shadow = ref({ reviewed: 0, pending: 0, adopted_rate: null as number | null, would_auto_send_marked: 0 });
 const shadowRate = computed(() => (shadow.value.adopted_rate === null ? "—" : `${Math.round(shadow.value.adopted_rate * 1000) / 10}%`));
 const comment = ref("");
+const dimension = ref("all");
+const loading = ref(true);
+const loadError = ref("");
+let latestRequest = 0;
 
 async function exportCsv(): Promise<void> {
   if (!session.permissions.includes("report.export")) {
@@ -202,10 +219,16 @@ function line(platform: string, counts: Counts) {
 const platformName: Record<string, string> = { meituan: "美团", douyin: "抖音", unknown: "未知平台" };
 
 async function load(): Promise<void> {
+  const request = ++latestRequest;
+  loading.value = Boolean(day.value);
+  loadError.value = "";
+  if (!day.value) return;
+  try {
   const [report, shadowReport] = await Promise.all([
     api<Daily>(`/api/v1/reports/daily?date=${day.value}`),
     api<{ reviewed: number; pending: number; adopted_rate: number | null; would_auto_send_marked: number }>("/api/v1/reports/shadow"),
   ]);
+  if (request !== latestRequest) return;
   rows.value = [line("合计", report.total), ...report.platforms.map((item) => line(platformName[item.platform_code] ?? item.platform_code, item.counts))];
   coverage.value = report.stores.coverage;
   storeRows.value = [
@@ -220,12 +243,15 @@ async function load(): Promise<void> {
   })) as Array<Record<string, string | number>>;
   shadow.value = shadowReport;
   comment.value = report.comment?.body ?? "";
+  } catch (cause) {
+    if (request === latestRequest) loadError.value = cause instanceof Error ? cause.message : "日报加载失败";
+  } finally {
+    if (request === latestRequest) loading.value = false;
+  }
 }
 
-onMounted(() => load());
-watch(day, () => {
-  if (day.value) load();
-});
+onMounted(load);
+watch(day, load);
 </script>
 
 <style scoped>
