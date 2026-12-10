@@ -95,6 +95,9 @@ let lastDouyinOpenAt = 0;
 let lastMeituanCustomer = "";
 /** 本轮入站已入库、还在等 AI/发送的顾客；有待回复时先不切，发完或角标消掉再切。 */
 let holdCustomerAfterIngest = "";
+/** hold 起始时间；超时或待回复角标消失后放开，避免云端没出任务时一直卡死。 */
+let holdCustomerAfterIngestAt = 0;
+const holdCustomerAfterIngestMaxMs = 90_000;
 const lastRecordedOpenAt = new Map<string, number>();
 let tokenWarned = false;
 let meituanAccountWarned = false;
@@ -548,6 +551,19 @@ async function collectMeituan(
     }
     return { uploads, opened: "" };
   }
+  // hold 超时或待回复角标已消：放开，避免云端没生成发送任务时一直不切。
+  if (
+    holdCustomerAfterIngest
+    && (now - holdCustomerAfterIngestAt >= holdCustomerAfterIngestMaxMs
+      || !rows.some(
+        (row) =>
+          row.name.trim() === holdCustomerAfterIngest
+          && (row.unread > 0 || row.pendingReply),
+      ))
+  ) {
+    holdCustomerAfterIngest = "";
+    holdCustomerAfterIngestAt = 0;
+  }
   // 仅本轮新入站或「已入库还在等回复」时按住；老历史不能把漏采的新表情卡死。
   const currentIngested =
     Boolean(openCustomer)
@@ -897,6 +913,7 @@ async function report(round: Round): Promise<void> {
         const nick = item.nickname.trim();
         if (nick && item.direction === "in" && posted.accepted > 0) {
           holdCustomerAfterIngest = nick;
+          holdCustomerAfterIngestAt = Date.now();
         }
       }
       if (posted.accepted > 0 || posted.skipped > 0 || posted.duplicate > 0) {
@@ -966,7 +983,10 @@ async function processOutboundSends(): Promise<void> {
       log.info(`美团发送 ${nickname} → ${sent.result}${ok ? "" : "（回执失败）"}`);
       if (sent.result === "sent" || sent.bubbleSeen) {
         lastMeituanCustomer = nickname;
-        if (holdCustomerAfterIngest === nickname) holdCustomerAfterIngest = "";
+        if (holdCustomerAfterIngest === nickname) {
+          holdCustomerAfterIngest = "";
+          holdCustomerAfterIngestAt = 0;
+        }
       }
       continue;
     }

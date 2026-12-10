@@ -350,35 +350,8 @@ export async function createAiAutoReply(
     select: { id: true, seq: true, contentNormalized: true, conversationId: true },
   });
   if (!trigger || trigger.conversationId !== input.conversationId) return null;
-  // 边端回读把同一句顾客话再次入库时：更早同文入站若已有 AI 回复，不再对「新 id」双发。
-  const normalized = (trigger.contentNormalized || "").trim();
-  if (normalized) {
-    const priorSameInbound = await db.message.findFirst({
-      where: {
-        conversationId: input.conversationId,
-        direction: "in",
-        contentNormalized: normalized,
-        seq: { lt: trigger.seq },
-        id: { not: trigger.id },
-      },
-      orderBy: { seq: "desc" },
-      select: { id: true },
-    });
-    if (priorSameInbound) {
-      const priorReply = await db.message.findFirst({
-        where: {
-          conversationId: input.conversationId,
-          replyToMessageId: priorSameInbound.id,
-          senderType: { in: ["ai", "system_template"] },
-          deliveryStatus: { notIn: ["cancelled", "superseded", "expired"] },
-        },
-        orderBy: { seq: "desc" },
-      });
-      if (priorReply) {
-        return { id: priorReply.id, delivery_status: priorReply.deliveryStatus, created: false };
-      }
-    }
-  }
+  // 防双发只靠：同一 trigger 已有 AI 出站、以及入站才跑 suggest（出站回读不触发）。
+  // 不要按同文挡：表情/图片常归一成「【图片】」，顾客重复一句也该再回。
   const current = await db.conversation.findFirst({
     where: { id: input.conversationId, brandId: input.brandId },
     include: { account: { include: { platform: true } }, identity: true },
