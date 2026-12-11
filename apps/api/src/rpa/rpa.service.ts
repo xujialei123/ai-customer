@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
+import { sign, verify } from "jsonwebtoken";
 import { Prisma } from "@prisma/client";
 import { contractAcceptsSend, workerLiveness } from "@aic/contracts";
 import { ApiException } from "../common/api-exception";
@@ -18,6 +19,8 @@ import { renewAccountLease } from "./lease";
 import { hashToken, newToken } from "./tokens";
 
 const CLAIM_LEASE_MS = 20_000;
+/** 下载票有效期：够点开一次浏览器下载即可。 */
+const EDGE_DOWNLOAD_TICKET_SECONDS = 180;
 
 interface HeartbeatInput {
   contractVersion: string;
@@ -95,6 +98,56 @@ export class RpaService {
       zip: existsSync(this.resolveEdgeRuntimeZipPath()),
       installer: existsSync(this.resolveEdgeInstallerExePath()),
     };
+  }
+
+  /**
+   * 签发短效下载票，管理端拿到 URL 后交给浏览器原生下载。
+   * 38 MB 的安装包走 fetch+blob 会在中途被浏览器掐断（net::ERR_FAILED），不能再用内存下载。
+   */
+  issueEdgeDownloadTicket(user: AuthUser, kind: "zip" | "installer"): { url: string; file_name: string } {
+    if (!this.env.jwtSecret) {
+      throw new ApiException(
+        HttpStatus.INTERNAL_SERVER_ERROR,
+        "edge_ticket_unavailable",
+        "服务端缺少 JWT 密钥，无法签发下载票",
+      );
+    }
+    const fileName = kind === "zip" ? "aic-edge-win.zip" : "AIC-Edge-Setup-x64.exe";
+    const ticket = sign({ scope: "edge-download", kind, brand: user.brandId }, this.env.jwtSecret, {
+      expiresIn: EDGE_DOWNLOAD_TICKET_SECONDS,
+    });
+    return {
+      url: `/api/v1/rpa/edge-kit/download?ticket=${encodeURIComponent(ticket)}`,
+      file_name: fileName,
+    };
+  }
+
+  /** 凭票取安装包，只认自家签发的 edge-download 票。 */
+  resolveEdgeDownloadTicket(ticket: string): { path: string; contentType: string; fileName: string } {
+    let payload: { scope?: string; kind?: string } = {};
+    try {
+      payload = verify(ticket || "", this.env.jwtSecret ?? "") as typeof payload;
+    } catch {
+      throw new ApiException(
+        HttpStatus.UNAUTHORIZED,
+        "edge_ticket_invalid",
+        "下载票无效或已过期，请回管理端重新点下载",
+      );
+    }
+    if (payload.scope !== "edge-download") {
+      throw new ApiException(HttpStatus.UNAUTHORIZED, "edge_ticket_invalid", "下载票无效或已过期，请回管理端重新点下载");
+    }
+    if (payload.kind === "zip") {
+      return { path: this.requireEdgeRuntimeZipPath(), contentType: "application/zip", fileName: "aic-edge-win.zip" };
+    }
+    if (payload.kind === "installer") {
+      return {
+        path: this.requireEdgeInstallerExePath(),
+        contentType: "application/octet-stream",
+        fileName: "AIC-Edge-Setup-x64.exe",
+      };
+    }
+    throw new ApiException(HttpStatus.BAD_REQUEST, "edge_ticket_invalid", "下载票类型未知，请回管理端重新点下载");
   }
 
   private resolveArtifactPath(configured: string | undefined, fileName: string): string {

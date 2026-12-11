@@ -101,7 +101,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
-import { accessToken, api } from "../api";
+import { api } from "../api";
 import { useSession } from "../session";
 
 interface WorkerRow {
@@ -149,32 +149,16 @@ async function loadKitStatus(): Promise<void> {
   }
 }
 
-async function downloadBinary(path: string, fileName: string, loading: typeof downloadingZip): Promise<void> {
+async function downloadBinary(kind: "zip" | "installer", fileName: string, loading: typeof downloadingZip): Promise<void> {
   if (loading.value) return;
   loading.value = true;
   try {
-    const response = await fetch(path, {
-      headers: { authorization: `Bearer ${accessToken()}` },
+    const ticket = await api<{ url: string }>("/api/v1/rpa/edge-kit/download-ticket", {
+      method: "POST",
+      body: JSON.stringify({ kind }),
     });
-    if (!response.ok) {
-      let message = `下载失败（HTTP ${response.status}）`;
-      try {
-        const body = (await response.json()) as { error?: { message?: string } };
-        if (body.error?.message) message = body.error.message;
-      } catch {
-        // 非 JSON 错误体
-      }
-      throw new Error(message);
-    }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = fileName;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
+    // 交给浏览器原生下载：38 MB 安装包走 fetch+blob 会在中途被浏览器掐断（net::ERR_FAILED）。
+    window.location.href = ticket.url;
     ElMessage.success(`已开始下载 ${fileName}`);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "下载失败");
@@ -184,11 +168,11 @@ async function downloadBinary(path: string, fileName: string, loading: typeof do
 }
 
 function downloadZip(): Promise<void> {
-  return downloadBinary("/api/v1/rpa/edge-kit", "aic-edge-win.zip", downloadingZip);
+  return downloadBinary("zip", "aic-edge-win.zip", downloadingZip);
 }
 
 function downloadInstaller(): Promise<void> {
-  return downloadBinary("/api/v1/rpa/edge-kit/installer", "AIC-Edge-Setup-x64.exe", downloadingInstaller);
+  return downloadBinary("installer", "AIC-Edge-Setup-x64.exe", downloadingInstaller);
 }
 
 async function issue(id: string): Promise<void> {

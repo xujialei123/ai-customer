@@ -1,5 +1,5 @@
 import { createReadStream, statSync } from "node:fs";
-import { Body, Controller, Get, Headers, Inject, Param, Post, Req, StreamableFile } from "@nestjs/common";
+import { Body, Controller, Get, Headers, Inject, Param, Post, Query, Req, StreamableFile } from "@nestjs/common";
 import type { Request } from "express";
 import { z } from "zod";
 import { Public, RequirePermissions } from "../identity/guards";
@@ -27,6 +27,8 @@ const heartbeatSchema = z.object({
 }).strict();
 
 const registerSchema = z.object({ registration_token: z.string().min(20).max(200) }).strict();
+
+const downloadTicketSchema = z.object({ kind: z.enum(["zip", "installer"]) }).strict();
 
 const ingressItem = z.object({
   client_item_id: z.string().min(1).max(80),
@@ -108,6 +110,26 @@ export class RpaController {
       type: "application/octet-stream",
       disposition: `attachment; filename="AIC-Edge-Setup-x64.exe"`,
       length: size,
+    });
+  }
+
+  /** 取短效下载票：管理端拿到 URL 后交给浏览器原生下载，避免大文件走 fetch 内存。 */
+  @Post("rpa/edge-kit/download-ticket")
+  @RequirePermissions("rpa.read")
+  downloadTicket(@Body() body: unknown, @Req() request: Request) {
+    const { kind } = downloadTicketSchema.parse(body);
+    return this.rpa.issueEdgeDownloadTicket(request.user!, kind);
+  }
+
+  /** 凭票下载（不带 Bearer，票据 3 分钟过期）。 */
+  @Get("rpa/edge-kit/download")
+  @Public()
+  downloadByTicket(@Query("ticket") ticket: string) {
+    const file = this.rpa.resolveEdgeDownloadTicket(ticket);
+    return new StreamableFile(createReadStream(file.path), {
+      type: file.contentType,
+      disposition: `attachment; filename="${file.fileName}"`,
+      length: statSync(file.path).size,
     });
   }
 
