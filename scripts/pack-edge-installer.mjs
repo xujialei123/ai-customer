@@ -31,7 +31,20 @@ if (localLicense) {
   { stdio: "inherit" });
 }
 for (const name of ["start.cmd", "setup.mjs", "check-config.mjs", "reconfigure.cmd", "说明.txt"]) {
-  cpSync(join(templates, name), join(payload, name));
+  const from = join(templates, name);
+  const to = join(payload, name);
+  if (name.endsWith(".cmd")) {
+    // CMD 按系统 ANSI 读脚本；UTF-8 中文会吞掉相邻 ASCII（echo→cho、check→heck）。
+    const body = readFileSync(from, "utf8");
+    if (/[^\x09\x0a\x0d\x20-\x7e]/.test(body)) {
+      throw new Error(`${name} 必须是纯 ASCII，否则中文 Windows 下会拆坏命令。`);
+    }
+    writeFileSync(to, body, "utf8");
+  } else if (name.endsWith(".txt")) {
+    writeFileSync(to, `\uFEFF${readFileSync(from, "utf8").replace(/^\uFEFF/, "")}`, "utf8");
+  } else {
+    cpSync(from, to);
+  }
 }
 cpSync(join(root, "scripts", "edge-enroll.mjs"), join(payload, "edge-enroll.mjs"));
 

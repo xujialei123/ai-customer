@@ -2,7 +2,7 @@ Windows x64 边端独立安装包
 
 在专用电脑上安装 Google Chrome，然后双击 AIC-Edge-Setup-x64.exe。
 安装完成后，从开始菜单打开 AIC Edge。若本机还没有有效配置，会询问管理后台根地址和后台签发的一次性注册令牌；配对信息写在 %LOCALAPPDATA%\AICEdge\.env。
-若启动后出现「心跳没有被接受」，或要换后台/令牌：开始菜单打开「AIC Edge 重新配置」。
+若启动后出现「心跳没有被接受」，或要换后台/令牌：开始菜单打开「AIC Edge Reconfigure」。
 安装包包含 Node.js 和边端运行依赖，无需单独安装 Node.js 或 pnpm。连接管理后台和平台仍需网络。
 
 关闭边端请在运行窗口按 Ctrl+C。升级前先停止旧边端，再运行新版安装程序。新版更新开始菜单入口；浏览器资料与配对保留在 %LOCALAPPDATA%\AICEdge。

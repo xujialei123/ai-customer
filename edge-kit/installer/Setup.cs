@@ -30,12 +30,14 @@ internal static class Setup
             shortcut.TargetPath = launcher;
             shortcut.WorkingDirectory = runtime;
             shortcut.Save();
-            dynamic setupShortcut = shell.CreateShortcut(Path.Combine(programs, "AIC Edge 重新配置.lnk"));
+            dynamic setupShortcut = shell.CreateShortcut(Path.Combine(programs, "AIC Edge Reconfigure.lnk"));
             setupShortcut.TargetPath = reconfigure;
             setupShortcut.WorkingDirectory = runtime;
             setupShortcut.Save();
 
-            var answer = MessageBox.Show("安装完成。是否现在打开边端？\n首次会询问管理后台地址和注册令牌。", "AIC Edge",
+            var answer = MessageBox.Show(
+                "Install complete. Open AIC Edge now?\nFirst launch asks for admin URL and registration token.",
+                "AIC Edge",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (answer == DialogResult.Yes)
                 Process.Start(new ProcessStartInfo(launcher) { WorkingDirectory = runtime, UseShellExecute = true });
