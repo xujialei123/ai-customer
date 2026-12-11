@@ -28,14 +28,17 @@ internal static class Setup
             var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
             var shellType = Type.GetTypeFromProgID("WScript.Shell", true);
             dynamic shell = Activator.CreateInstance(shellType);
+            var iconPath = Path.Combine(runtime, "aic-edge.ico");
             dynamic shortcut = shell.CreateShortcut(Path.Combine(programs, "AIC Edge.lnk"));
             shortcut.TargetPath = launcher;
             shortcut.WorkingDirectory = runtime;
+            if (File.Exists(iconPath)) shortcut.IconLocation = iconPath;
             shortcut.Save();
             dynamic setupShortcut = shell.CreateShortcut(Path.Combine(programs, "AIC Edge Reconfigure.lnk"));
             setupShortcut.TargetPath = launcher;
             setupShortcut.Arguments = reconfigureArgs;
             setupShortcut.WorkingDirectory = runtime;
+            if (File.Exists(iconPath)) setupShortcut.IconLocation = iconPath;
             setupShortcut.Save();
 
             var answer = MessageBox.Show(

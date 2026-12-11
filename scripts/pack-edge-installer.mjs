@@ -60,6 +60,9 @@ await build({
 });
 copyDependencies(worker, payload, new Map());
 
+const trayIcon = join(templates, "aic-edge.ico");
+if (!existsSync(trayIcon)) throw new Error("缺少 edge-kit/installer/aic-edge.ico");
+cpSync(trayIcon, join(payload, "aic-edge.ico"));
 const trayExe = join(payload, "AIC-Edge.exe");
 execFileSync(compiler, [
   "/nologo",
@@ -67,6 +70,7 @@ execFileSync(compiler, [
   "/platform:x64",
   "/codepage:65001",
   "/reference:System.Windows.Forms.dll,System.Drawing.dll",
+  `/win32icon:${trayIcon}`,
   `/out:${trayExe}`,
   join(templates, "EdgeTray.cs"),
 ], { stdio: "inherit" });
@@ -77,6 +81,7 @@ execFileSync("tar.exe", ["-a", "-c", "-f", archive, "-C", payload, "."], { stdio
 const installer = join(staging, "AIC-Edge-Setup-x64.exe");
 execFileSync(compiler, ["/nologo", "/target:winexe", "/platform:x64", "/codepage:65001",
   "/reference:System.IO.Compression.dll,System.IO.Compression.FileSystem.dll,System.Windows.Forms.dll",
+  `/win32icon:${trayIcon}`,
   `/resource:${archive},payload.zip`, `/out:${installer}`, join(templates, "Setup.cs")], { stdio: "inherit" });
 const output = join(artifacts, "AIC-Edge-Setup-x64.exe");
 cpSync(installer, output);

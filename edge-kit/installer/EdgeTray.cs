@@ -53,9 +53,10 @@ internal static class EdgeTray
         Directory.CreateDirectory(Path.Combine(Home, "logs"));
         Directory.CreateDirectory(Path.Combine(Home, "chrome-profile"));
 
+        var appIcon = LoadAppIcon();
         _tray = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = appIcon,
             Visible = true,
             Text = "AIC Edge",
         };
@@ -84,6 +85,17 @@ internal static class EdgeTray
         }
         RefreshStatus();
         Application.Run();
+    }
+
+    private static Icon LoadAppIcon()
+    {
+        var path = Path.Combine(Runtime, "aic-edge.ico");
+        if (File.Exists(path))
+        {
+            try { return new Icon(path, 16, 16); }
+            catch { /* fall through */ }
+        }
+        return SystemIcons.Application;
     }
 
     private static ContextMenuStrip BuildMenu()
@@ -353,6 +365,12 @@ internal static class EdgeTray
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(480, 200);
             Font = new Font("Segoe UI", 9F);
+            var iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/'), "aic-edge.ico");
+            if (File.Exists(iconPath))
+            {
+                try { Icon = new Icon(iconPath, 32, 32); }
+                catch { /* keep default */ }
+            }
 
             var tip = new Label
             {
