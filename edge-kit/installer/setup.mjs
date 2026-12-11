@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stdin, stdout } from "node:process";
@@ -24,13 +24,14 @@ async function main() {
     const token = (await rl.question("管理端签发的一次性注册令牌: ")).trim();
     if (token.length < 20) throw new Error("请检查注册令牌。");
 
-    const scripts = join(home, "scripts");
-    mkdirSync(scripts, { recursive: true });
-    const enrollment = join(scripts, "edge-enroll.mjs");
-    const bundled = join(here, "edge-enroll.mjs");
-    if (!existsSync(bundled)) throw new Error(`缺少 ${bundled}`);
-    cpSync(bundled, enrollment);
+    // 直接跑安装目录里的 edge-enroll.mjs。
+    // 不要 cpSync 覆盖 %LOCALAPPDATA%\AICEdge\scripts\：Node 在部分中文路径 Windows 上
+    // 覆盖已存在文件会抛 errno 0「The operation completed successfully」假错误。
+    const enrollment = join(here, "edge-enroll.mjs");
+    if (!existsSync(enrollment)) throw new Error(`缺少 ${enrollment}`);
+    mkdirSync(join(home, "scripts"), { recursive: true });
 
+    console.log("正在向云端换取长期令牌…");
     const result = spawnSync(process.execPath, [enrollment], {
       cwd: home,
       encoding: "utf8",
