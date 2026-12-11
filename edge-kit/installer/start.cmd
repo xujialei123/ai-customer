@@ -37,6 +37,7 @@ REM 78 = cloud rejected worker token; clear local pairing and reconfigure.
 if "%EDGE_EXIT%"=="78" (
   echo.
   echo Cloud rejected the worker token. Reconfigure now.
+  echo Get a NEW one-time token from Admin - Edge - Issue token.
   echo.
   if exist "%EDGE_HOME%\.env" del /f /q "%EDGE_HOME%\.env" >nul 2>&1
   goto need_setup
@@ -46,5 +47,6 @@ if "%EDGE_EXIT%"=="78" (
 echo.
 echo AIC Edge failed to start or has exited.
 echo To reconfigure: Start Menu "AIC Edge Reconfigure", or delete %%LOCALAPPDATA%%\AICEdge\.env then open again.
+echo If you just registered, the one-time token is already used - issue a new token in Admin.
 pause
 exit /b 1
