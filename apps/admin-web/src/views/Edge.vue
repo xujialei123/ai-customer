@@ -20,7 +20,7 @@
       <ol class="guide-list">
         <li>本机先装好 <strong>Chrome</strong>。推荐用 <strong>Windows 安装包</strong>（自带 Node，双击 Setup）；也可下 <strong>ZIP 脚本包</strong>（需本机 Node.js 22+，解压后跑 bat）。</li>
         <li>
-          <strong>Windows 安装包：</strong>下载 <code>AIC-Edge-Setup-x64.exe</code> → 双击安装 → 开始菜单打开 AIC Edge（无有效配置时会问地址与令牌）。换后台用「AIC Edge Reconfigure」。
+          <strong>Windows 安装包：</strong>下载 <code>AIC-Edge-Setup-x64.exe</code> → 双击安装 → 开始菜单打开 AIC Edge（首次小窗填地址与令牌，之后在系统托盘运行）。换后台用托盘「Reconfigure」或开始菜单「AIC Edge Reconfigure」。
         </li>
         <li>
           <strong>ZIP 脚本包：</strong>下载解压到固定目录（如 <code>D:\aic-edge</code>）→ 双击 <strong>1-setup.bat</strong> 填地址与令牌 → 日常 <strong>2-start.bat</strong>。

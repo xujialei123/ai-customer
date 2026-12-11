@@ -60,6 +60,18 @@ await build({
 });
 copyDependencies(worker, payload, new Map());
 
+const trayExe = join(payload, "AIC-Edge.exe");
+execFileSync(compiler, [
+  "/nologo",
+  "/target:winexe",
+  "/platform:x64",
+  "/codepage:65001",
+  "/reference:System.Windows.Forms.dll,System.Drawing.dll",
+  `/out:${trayExe}`,
+  join(templates, "EdgeTray.cs"),
+], { stdio: "inherit" });
+if (!existsSync(trayExe)) throw new Error("未能编译 AIC-Edge.exe 托盘宿主。");
+
 const archive = join(staging, "payload.zip");
 execFileSync("tar.exe", ["-a", "-c", "-f", archive, "-C", payload, "."], { stdio: "inherit" });
 const installer = join(staging, "AIC-Edge-Setup-x64.exe");

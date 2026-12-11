@@ -21,8 +21,10 @@ internal static class Setup
             var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AICEdge");
             var runtime = Path.Combine(home, "runtime-" + Guid.NewGuid().ToString("N"));
             Extract(runtime);
-            var launcher = Path.Combine(runtime, "start.cmd");
-            var reconfigure = Path.Combine(runtime, "reconfigure.cmd");
+            var launcher = Path.Combine(runtime, "AIC-Edge.exe");
+            if (!File.Exists(launcher))
+                throw new Exception("AIC-Edge.exe missing from installer payload. Rebuild the Setup package.");
+            var reconfigureArgs = "--reconfigure";
             var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
             var shellType = Type.GetTypeFromProgID("WScript.Shell", true);
             dynamic shell = Activator.CreateInstance(shellType);
@@ -31,12 +33,13 @@ internal static class Setup
             shortcut.WorkingDirectory = runtime;
             shortcut.Save();
             dynamic setupShortcut = shell.CreateShortcut(Path.Combine(programs, "AIC Edge Reconfigure.lnk"));
-            setupShortcut.TargetPath = reconfigure;
+            setupShortcut.TargetPath = launcher;
+            setupShortcut.Arguments = reconfigureArgs;
             setupShortcut.WorkingDirectory = runtime;
             setupShortcut.Save();
 
             var answer = MessageBox.Show(
-                "Install complete. Open AIC Edge now?\nFirst launch asks for admin URL and registration token.",
+                "Install complete. Open AIC Edge now?\nFirst launch shows a small setup window for admin URL and token.\nThe edge then stays in the system tray.",
                 "AIC Edge",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (answer == DialogResult.Yes)
@@ -45,7 +48,7 @@ internal static class Setup
         }
         catch (Exception error)
         {
-            if (args.Length == 0) MessageBox.Show(error.Message, "AIC Edge 安装失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (args.Length == 0) MessageBox.Show(error.Message, "AIC Edge install failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
