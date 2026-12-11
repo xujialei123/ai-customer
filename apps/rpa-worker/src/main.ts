@@ -38,6 +38,7 @@ import {
   postProbeReport,
   postRecordingCapture,
   platformEdgeEnabled,
+  CloudAuthError,
   pullCloud,
   pullSendTasks,
   type CloudView,
@@ -161,6 +162,14 @@ createServer((_request, response) => {
 
 void startEdge();
 
+/** 令牌被云端拒绝：退出码 78，安装包 start.cmd 会删 .env 并重新配置。 */
+function exitForCloudAuth(where: string): never {
+  log.error(
+    `心跳被云端拒绝（${where}，云端 ${apiBase || "未配置"}）。令牌无效或已失效。关闭后将进入重新配置；也可开始菜单打开「AIC Edge Reconfigure」。`,
+  );
+  process.exit(78);
+}
+
 /** 先拉一次心跳拿到账号启停，再进巡检，避免首轮按「无账号」误开/误切暂停平台。 */
 async function startEdge(): Promise<void> {
   if (apiBase && workerToken) {
@@ -197,6 +206,7 @@ async function startEdge(): Promise<void> {
         logCloudGates(cloud);
       }
     } catch (error) {
+      if (error instanceof CloudAuthError) exitForCloudAuth("启动");
       log.error({ err: error instanceof Error ? error : new Error(String(error)) }, "启动心跳失败，将在巡检中重试");
     }
   }
@@ -817,21 +827,27 @@ async function report(round: Round): Promise<void> {
     const recordedIds = cloud.recordedPacks.map((pack) => pack.account_id).filter(Boolean);
     const known = [cloud.meituanAccountId, cloud.douyinAccountId, ...recordedIds].filter(Boolean);
     const requested = (known.length > 0 ? known : accountIds).slice(0, 5);
-    let view = await pullCloud({
-      apiBase,
-      token: workerToken,
-      accountIds: requested,
-      meituan: round.meituan,
-      douyin: round.douyin,
-      focus: round.focus,
-      reason: round.reason,
-      chromeConnected: round.chromeConnected,
-      detectedPlatforms: round.detectedPlatforms,
-      unknownTabHosts: round.unknownTabHosts,
-    });
+    let view: CloudView | null;
+    try {
+      view = await pullCloud({
+        apiBase,
+        token: workerToken,
+        accountIds: requested,
+        meituan: round.meituan,
+        douyin: round.douyin,
+        focus: round.focus,
+        reason: round.reason,
+        chromeConnected: round.chromeConnected,
+        detectedPlatforms: round.detectedPlatforms,
+        unknownTabHosts: round.unknownTabHosts,
+      });
+    } catch (error) {
+      if (error instanceof CloudAuthError) exitForCloudAuth("巡检");
+      throw error;
+    }
     if (!view) {
       log.error(
-        `心跳没有被接受（云端 ${apiBase || "未配置"}）。请确认地址/令牌：Windows 安装包可运行「AIC Edge 重新配置」，或检查本机 .env 里的 EDGE_API_BASE / EDGE_WORKER_TOKEN。`,
+        `心跳没有被接受（云端 ${apiBase || "未配置"}）。请确认地址/令牌：开始菜单打开「AIC Edge Reconfigure」，或检查本机 .env 里的 EDGE_API_BASE / EDGE_WORKER_TOKEN。`,
       );
       return;
     }
@@ -850,18 +866,24 @@ async function report(round: Round): Promise<void> {
       || (Boolean(view.meituanAccountId) && !view.meituanLeaseHeld)
       || (Boolean(view.douyinAccountId) && !view.douyinLeaseHeld);
     if (needLeaseRetry && learned.length > 0) {
-      const again = await pullCloud({
-        apiBase,
-        token: workerToken,
-        accountIds: learned,
-        meituan: round.meituan,
-        douyin: round.douyin,
-        focus: round.focus,
-        reason: round.reason,
-        chromeConnected: round.chromeConnected,
-        detectedPlatforms: round.detectedPlatforms,
-        unknownTabHosts: round.unknownTabHosts,
-      });
+      let again: CloudView | null;
+      try {
+        again = await pullCloud({
+          apiBase,
+          token: workerToken,
+          accountIds: learned,
+          meituan: round.meituan,
+          douyin: round.douyin,
+          focus: round.focus,
+          reason: round.reason,
+          chromeConnected: round.chromeConnected,
+          detectedPlatforms: round.detectedPlatforms,
+          unknownTabHosts: round.unknownTabHosts,
+        });
+      } catch (error) {
+        if (error instanceof CloudAuthError) exitForCloudAuth("续租");
+        throw error;
+      }
       if (again) view = again;
     }
     cloud = view;
@@ -921,6 +943,7 @@ async function report(round: Round): Promise<void> {
       }
     }
   } catch (error) {
+    if (error instanceof CloudAuthError) exitForCloudAuth("巡检");
     log.error({ err: error instanceof Error ? error : new Error(String(error)) }, "心跳发送失败");
   }
 }

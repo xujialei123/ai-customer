@@ -90,6 +90,16 @@ export function platformEdgeEnabled(
   );
 }
 
+/** 云端拒绝边端令牌（401/403）。安装包 start.cmd 收到后会进入重新配置。 */
+export class CloudAuthError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`cloud_auth_rejected_${status}`);
+    this.name = "CloudAuthError";
+    this.status = status;
+  }
+}
+
 /** 心跳带回本品牌的平台账号和自动回复范围，边端不用自己猜该入库到哪。 */
 export async function pullCloud(input: {
   apiBase: string;
@@ -121,6 +131,9 @@ export async function pullCloud(input: {
       account_ids: input.accountIds.slice(0, 2),
     }),
   });
+  if (response.status === 401 || response.status === 403) {
+    throw new CloudAuthError(response.status);
+  }
   if (!response.ok) return null;
   const body = await response.json() as { data?: HeartbeatResponse };
   const data = body.data ?? {};

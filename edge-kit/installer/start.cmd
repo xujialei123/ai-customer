@@ -33,6 +33,14 @@ if errorlevel 1 goto failed
 set "EDGE_EXIT=%ERRORLEVEL%"
 popd
 if "%EDGE_EXIT%"=="0" exit /b 0
+REM 78 = cloud rejected worker token; clear local pairing and reconfigure.
+if "%EDGE_EXIT%"=="78" (
+  echo.
+  echo Cloud rejected the worker token. Reconfigure now.
+  echo.
+  if exist "%EDGE_HOME%\.env" del /f /q "%EDGE_HOME%\.env" >nul 2>&1
+  goto need_setup
+)
 
 :failed
 echo.
